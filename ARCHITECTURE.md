@@ -1,0 +1,252 @@
+# Tomato Live — Architecture
+
+Order dispatch and live tracking backend. One deployable (Node.js 22 + TypeScript) with clear modules,
+Postgres for durable state, Redis for hot state, queues and fan-out.
+
+Each design choice below says **what we do**, **where it comes from** (company engineering write-ups or
+research papers) and **what we simplified** for a 50,000 orders/day single-city system.
+
+---
+
+## 1. System overview
+
+```mermaid
+flowchart LR
+  C[Customer] -->|orders, SSE track| API
+  R[Restaurant] -->|status| API
+  RD[Rider] -->|ping every 5s, accept| API
+  PAY[Payment provider] -->|signed webhook| API
+
+  subgraph "tomato-live (one Railway service)"
+    API[HTTP API · Fastify]
+    RELAY[Outbox relay]
+    DW[Dispatch worker · matching tick]
+    TW[Offer-timeout worker]
+    SW[Offline sweeper]
+  end
+
+  API --> PG[(Postgres)]
+  API --> RG[(Redis GEO + last-seen)]
+  RELAY --> PG
+  RELAY --> Q[(Redis · BullMQ)]
+  Q --> DW & TW
+  DW --> RG & PG
+  API & DW -->|publish| PS[(Redis pub/sub)]
+  PS --> API
+  API --> GEM[Gemini · key pool]
+```
+
+| Module | Responsibility |
+|---|---|
+| `api` | HTTP routes, JWT auth, Zod validation, OpenAPI `/docs`, SSE gateway |
+| `orders` | State machine, idempotent creation |
+| `payments` | Webhook verification, inbox dedupe |
+| `locations` | Ping ingestion, nearest-rider search, offline sweep |
+| `dispatch` | Batched matching, offers, timeouts, accept transaction |
+| `tracking` | Pub/sub fan-out, ETA |
+| `support` | Gemini tool calling, delay classifier, key pool, fallback |
+| `outbox` | Reliable hand-off from Postgres to the queue |
+| `config` | Every tunable from environment variables, validated at startup |
+
+---
+
+## 2. Dispatch (M4) — rolling-horizon batched matching
+
+**What we do.** Orders that become READY are not matched one by one. Every `DISPATCH_TICK_MS` the dispatch
+worker takes all READY, unassigned orders, finds candidate riders within `DISPATCH_RADIUS_KM`, builds a cost
+matrix (estimated time for the rider to reach the restaurant), and solves a **minimum-cost bipartite
+assignment** (Hungarian algorithm). Each match becomes an offer that expires after `OFFER_TTL_SEC`.
+
+**Where it comes from.**
+- Reyes, Erera, Savelsbergh et al., *The Meal Delivery Routing Problem* (2018): a rolling-horizon,
+  repeated matching approach — every few minutes, solve an assignment over known unassigned orders and drivers.
+- Joshi, Singh, Ranu, Bagchi et al., *Batching and Matching for Food Delivery in Dynamic Road Networks*
+  (FoodMatch, ICDE 2021, Swiggy data): vehicle assignment as minimum-weight bipartite matching; batching as clustering.
+- Swiggy (as described in an Akka case study): every order is scored against available delivery agents in a
+  geographic boundary, then an optimization step picks the assignment.
+- DoorDash DeepRed: ML + optimization dispatch engine; later redesign separates a stateful coordinator
+  from stateless optimization workers.
+
+**Simplified.** Cost = travel time from a physics estimate, not an ML score. One city, so one matrix per tick
+(the brief's 300 orders × 100 riders is small for an O(n³) Hungarian solve). Partitioning by H3 cell is
+supported by config (`DISPATCH_PARTITION_H3_RES`) but off by default.
+
+### Correctness under concurrency (the walkthrough question)
+
+Matching quality is the optimizer's job; **correctness is the database's job**, so a race can never break it:
+
+| Invariant | Enforced by |
+|---|---|
+| One pending offer per order | partial unique index `offers(order_id) WHERE status='PENDING'` |
+| One pending offer per rider | partial unique index `offers(rider_id) WHERE status='PENDING'` |
+| One rider per order | `UPDATE orders SET rider_id=$r WHERE id=$o AND rider_id IS NULL` |
+| Never over capacity | `UPDATE riders SET active_orders=active_orders+1 WHERE id=$r AND active_orders < capacity` + `CHECK (active_orders <= capacity)` |
+| Late accept rejected | `UPDATE offers SET status='ACCEPTED' WHERE id=$x AND status='PENDING' AND expires_at > now()` |
+
+Accept runs all three conditional updates in one transaction; any zero-row update rolls it back with a `409`.
+
+**Rider accepts after the timeout:** `expires_at > now()` fails, so the accept returns `409 OFFER_EXPIRED`
+even if the timeout job has not run yet. The timeout job marks the offer `EXPIRED`, and the order goes back
+into the next matching tick, excluding riders who already declined or let it expire.
+
+### Batching (bonus)
+
+FoodMatch-style: two READY orders are batched for one rider when they share a restaurant (or pickups are within
+`BATCH_MAX_PICKUP_KM`), are ready within `BATCH_WINDOW_SEC`, and their drop-off bearings differ by at most
+`BATCH_MAX_ANGLE_DEG`. Max `BATCH_MAX_SIZE` orders, and never above rider capacity.
+
+### Surge-aware assignment (bonus)
+
+Uber H3: demand (READY orders) and supply (free riders) are counted per H3 cell (`SURGE_H3_RES`). When
+demand/supply exceeds `SURGE_RATIO_THRESHOLD`, the search radius widens by `SURGE_RADIUS_MULTIPLIER` and those
+orders are matched first.
+
+---
+
+## 3. Reliable hand-off: transactional outbox
+
+**Problem.** Marking an order READY in Postgres and enqueuing a dispatch job in Redis are two writes. If the
+process dies between them, the order is READY but never dispatched (the dual-write problem).
+
+**What we do.** The status update and an `outbox` row commit in **one transaction**. A relay polls the outbox
+every `OUTBOX_POLL_MS`, publishes to BullMQ, then marks rows sent. Delivery is at least once; consumers are idempotent.
+
+**Where it comes from.** Transactional outbox pattern (microservices.io; AWS Prescriptive Guidance), polling-publisher variant.
+
+---
+
+## 4. Order state machine and idempotency (M2)
+
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED: restaurant, only after payment
+  ACCEPTED --> READY: restaurant
+  READY --> PICKED_UP: assigned rider
+  PICKED_UP --> DELIVERED: assigned rider
+  PLACED --> CANCELLED: customer / restaurant / admin
+  ACCEPTED --> CANCELLED: restaurant / admin
+  READY --> CANCELLED: admin
+```
+
+Transitions are a table in code (from, to, allowed roles, guard). Each change is a conditional
+`UPDATE ... WHERE status = $from`, so two racing requests cannot both win.
+
+**Idempotent creation** follows Brandur Leach's *Implementing Stripe-like Idempotency Keys in Postgres*:
+an `idempotency_keys` row per `(customer_id, key)` stores a hash of the request body and the response.
+Same key + same body returns the stored response; same key + different body returns `409`. Keys expire after
+`IDEMPOTENCY_TTL_HOURS`.
+
+---
+
+## 5. Rider locations (M3)
+
+Each ping is one Redis pipeline, with no Postgres write:
+
+```
+GEOADD   riders:geo       <lng> <lat> <riderId>   nearest-rider search (GEOSEARCH)
+ZADD     riders:lastseen  <nowMs>     <riderId>   offline detection
+PUBLISH  order:<id>       {...}                   only when the rider carries orders
+```
+
+A sweeper every `OFFLINE_SWEEP_MS` removes riders whose last ping is older than `RIDER_OFFLINE_AFTER_SEC`.
+
+**How writes scale:** a ping costs about three in-memory operations. 100 riders at one ping per 5 s is
+20 pings/s; 10,000 riders is about 2,000/s, well within one Redis node. The API is stateless, so it scales
+horizontally. Next steps beyond that: shard by H3 cell (Uber's grid system for dispatch and pricing) and
+persist sampled history asynchronously for analytics.
+
+---
+
+## 6. Live tracking and ETA (M5)
+
+SSE at `GET /api/orders/:id/track`: an initial snapshot, then `status`, `location` and `eta` events from
+Redis pub/sub channel `order:<id>`, plus a heartbeat every `SSE_HEARTBEAT_MS`.
+
+**ETA = physics estimate + learned correction**, after Uber's *DeepETA* (a routing engine estimate plus an ML
+model that predicts the residual) and Zomato's approach as reported (travel time + kitchen prep time + buffer):
+
+```
+base     = haversine(a, b) × ROUTE_CIRCUITY_FACTOR / CITY_SPEED_KMPH
+residual = per-H3-cell running average of (actual − predicted) leg time, weight ETA_RESIDUAL_ALPHA
+eta      = base + residual + (not yet ready ? remaining prep : 0) + ETA_BUFFER_SEC
+```
+
+**Simplified:** no road graph or neural model; the residual is an exponentially weighted moving average
+learned from completed legs.
+
+---
+
+## 7. Payments (M6)
+
+The header format `t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` is Stripe's webhook scheme,
+so we verify it the way Stripe's SDKs do:
+
+1. Read the **raw** body (re-serialized JSON breaks signatures).
+2. Recompute the HMAC and compare with `crypto.timingSafeEqual`.
+3. Reject if `|now − t| > WEBHOOK_TOLERANCE_SEC` (Stripe's default is 300 s), which stops replays.
+4. Store the event `id` in a `payment_events` table with a unique key (inbox pattern): a duplicate is a
+   `200` no-op.
+5. Mark the order paid. `PLACED → ACCEPTED` is refused until it is.
+
+---
+
+## 8. AI support (M7)
+
+`POST /api/support/ask` uses Gemini function calling with tools that read real data: `get_order`,
+`get_rider_location`, `get_delay_reason`. Tools only return orders the caller may see. The system prompt
+forbids stating anything not returned by a tool.
+
+- **Delay classifier** (rule-based, testable): `PAYMENT_PENDING`, `RESTAURANT_SLOW`, `NO_RIDER_AVAILABLE`,
+  `RIDER_FAR`, `IN_TRANSIT_SLOW`, thresholds from env. Ops view: `GET /api/admin/delays`.
+- **Key pool:** `GEMINI_API_KEYS` (comma-separated). Per-key token bucket at `GEMINI_RPM_PER_KEY`; on `429`
+  the key cools down for the `Retry-After` time or `GEMINI_COOLDOWN_SEC`; a circuit breaker opens after
+  `GEMINI_BREAKER_FAILURES` errors. Each call times out after `GEMINI_TIMEOUT_MS`.
+- **Fallback:** if no key is healthy, a template answer built from the same tool data is returned, so the
+  answer is still grounded. Note: Gemini quotas are per Google Cloud project, so keys from one project share a limit.
+
+---
+
+## 9. Configuration (12-factor)
+
+Following *The Twelve-Factor App* (III. Config): everything that varies between deploys lives in
+environment variables, never in code. `src/config.ts` parses `process.env` with Zod at startup and the process
+**fails fast** with a clear message if anything is missing or invalid. `.env.example` lists every variable
+with its default.
+
+---
+
+## 10. API contract
+
+Error format everywhere: `{"error": {"code": "...", "message": "...", "details": ...}}`.
+
+| Method | Path | Role |
+|---|---|---|
+| POST | `/api/orders` (`Idempotency-Key`) | customer |
+| GET | `/api/orders/:id` | owner, restaurant, assigned rider, admin |
+| POST | `/api/orders/:id/status` | per transition table |
+| GET | `/api/orders/:id/track` (SSE) | owner, admin |
+| POST | `/api/riders/:id/location` | that rider |
+| GET | `/api/riders/:id/offers` | that rider |
+| POST | `/api/riders/:id/offers/:offerId/accept` | that rider |
+| POST | `/api/payments/webhook` | signed |
+| POST | `/api/support/ask` | customer, admin |
+| GET | `/api/admin/delays` | admin |
+| POST | `/api/eval/actors` | only when `EVAL_HOOKS_ENABLED=true` |
+| GET | `/docs` | public |
+
+---
+
+## Sources
+
+- Reyes, Erera, Savelsbergh et al., *The Meal Delivery Routing Problem* (2018) — https://optimization-online.org/wp-content/uploads/2018/04/6571.pdf
+- Joshi et al., *Batching and Matching for Food Delivery in Dynamic Road Networks* — https://arxiv.org/abs/2008.12905
+- DoorDash, DeepRed dispatch — https://careersatdoordash.com/?p=5342 ; redesign coverage — https://infoq.com/news/2026/11/doordash-dispatch-redesign
+- Swiggy order assignment (Akka case study) — https://akka.io/blog/2x-latency-improvement-in-swiggy-ml-and-ai-platform
+- Uber, H3 — https://www.uber.com/blog/h3/
+- Uber, DeepETA — https://www.uber.com/blog/deepeta-how-uber-predicts-arrival-times/
+- Zomato ETA (secondary summary) — https://deepak-karkala.github.io/blog/mlops/ch2a_platform/zomato.html
+- Brandur Leach, Stripe-like idempotency keys — https://brandur.org/idempotency-keys
+- Stripe webhook verification (SDK docs) — https://pkg.go.dev/github.com/stripe/stripe-go/v82/webhook
+- Transactional outbox — https://microservices.io/patterns/data/transactional-outbox ; https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html
+- The Twelve-Factor App, Config — https://12factor.net/config

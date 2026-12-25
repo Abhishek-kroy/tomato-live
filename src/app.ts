@@ -1,0 +1,60 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import rateLimit from '@fastify/rate-limit';
+import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from '@fastify/type-provider-zod';
+import { config } from './config.js';
+import { errorBody, errorHandler } from './errors.js';
+import { redis } from './redis.js';
+import { pool } from './db/pool.js';
+
+export type Route = (app: FastifyInstance) => Promise<void> | void;
+
+export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
+  const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  app.setErrorHandler(errorHandler);
+  app.setNotFoundHandler((req, reply) =>
+    reply.status(404).send(errorBody('NOT_FOUND', `Route ${req.method} ${req.url} not found`)),
+  );
+
+  // The payment webhook signature covers the raw bytes, so keep them alongside the parsed JSON.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+    (req as { rawBody?: string }).rawBody = body as string;
+    try {
+      done(null, body === '' ? {} : JSON.parse(body as string));
+    } catch {
+      done(Object.assign(new Error('Body is not valid JSON'), { statusCode: 400, code: 'INVALID_JSON' }), undefined);
+    }
+  });
+
+  await app.register(swagger, {
+    openapi: {
+      info: { title: 'Tomato Live API', description: 'Order dispatch and live tracking backend', version: '1.0.0' },
+      components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } } },
+      security: [{ bearer: [] }],
+    },
+    transform: jsonSchemaTransform,
+  });
+  await app.register(swaggerUi, { routePrefix: '/docs' });
+
+  if (config.RATE_LIMIT_ENABLED) {
+    // Shared Redis store so the limit holds across instances. Keyed by token when present, else IP.
+    await app.register(rateLimit, {
+      max: config.RATE_LIMIT_MAX,
+      timeWindow: config.RATE_LIMIT_WINDOW_MS,
+      redis,
+      keyGenerator: (req) => req.headers.authorization ?? req.ip,
+    });
+  }
+
+  app.get('/health', { schema: { hide: true } }, async () => {
+    await pool.query('SELECT 1');
+    await redis.ping();
+    return { ok: true };
+  });
+
+  for (const route of routes) await app.register(route);
+  return app;
+}
