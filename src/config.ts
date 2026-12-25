@@ -74,7 +74,7 @@ const schema = z.object({
     .string()
     .default('')
     .transform((s) => s.split(',').map((k) => k.trim()).filter(Boolean)),
-  GEMINI_MODEL: z.string().default(''),
+  GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
   GEMINI_RPM_PER_KEY: int.positive().default(10),
   GEMINI_COOLDOWN_SEC: int.positive().default(60),
   GEMINI_BREAKER_FAILURES: int.positive().default(3),
