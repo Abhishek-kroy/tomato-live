@@ -1,0 +1,28 @@
+// Current tracking state of one order: status, rider location and ETA.
+import { pool } from '../db/pool.js';
+import { getLocation } from '../locations/store.js';
+import type { OrderRow } from '../orders/service.js';
+import { computeEta, type Eta } from './eta.js';
+
+export type Snapshot = {
+  order_id: string;
+  status: string;
+  rider_id: string | null;
+  rider_location: { lat: number; lng: number } | null;
+  eta: Eta | null;
+};
+
+export async function snapshot(o: OrderRow): Promise<Snapshot> {
+  const prep = await pool.query<{ prep_time_sec: number }>('SELECT prep_time_sec FROM restaurants WHERE id = $1', [o.restaurant_id]);
+  const riderAt = o.rider_id ? await getLocation(o.rider_id) : null;
+  const eta = await computeEta({
+    status: o.status,
+    rider_id: o.rider_id,
+    pickup: { lat: o.pickup_lat, lng: o.pickup_lng },
+    dropoff: { lat: o.dropoff_lat, lng: o.dropoff_lng },
+    prepTimeSec: prep.rows[0]?.prep_time_sec ?? 0,
+    acceptedAt: o.accepted_at,
+    riderAt,
+  });
+  return { order_id: o.id, status: o.status, rider_id: o.rider_id, rider_location: riderAt, eta };
+}
