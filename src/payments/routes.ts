@@ -1,0 +1,54 @@
+import type { FastifyInstance } from 'fastify';
+import type { ZodTypeProvider } from '@fastify/type-provider-zod';
+import { z } from 'zod/v4';
+import { config } from '../config.js';
+import { AppError, notFound } from '../errors.js';
+import { withTx } from '../db/pool.js';
+import { logEvent } from '../orders/service.js';
+import { verifySignature } from './signature.js';
+
+const eventBody = z.object({
+  id: z.coerce.string().min(1),
+  type: z.string().min(1),
+  data: z.object({ order_id: z.uuid(), amount: z.coerce.number().nonnegative() }),
+});
+
+export async function paymentRoutes(app: FastifyInstance) {
+  app.withTypeProvider<ZodTypeProvider>().post('/api/payments/webhook', {
+    schema: {
+      tags: ['payments'],
+      summary: 'Signed payment webhook. Forged, stale (replayed) and duplicate events are rejected or ignored.',
+      security: [],
+      body: eventBody,
+    },
+    // Verify the signature before anything else touches the request.
+    preValidation: async (req) => {
+      const check = verifySignature(
+        req.headers['x-signature'] as string | undefined,
+        (req as { rawBody?: string }).rawBody ?? '',
+        config.WEBHOOK_SECRET,
+        config.WEBHOOK_TOLERANCE_SEC,
+      );
+      if (!check.ok) throw new AppError(401, `SIGNATURE_${check.reason}`, 'Webhook signature verification failed');
+    },
+  }, async (req) => {
+    const ev = req.body;
+    const result = await withTx(async (c) => {
+      const order = await c.query('SELECT id FROM orders WHERE id = $1 FOR UPDATE', [ev.data.order_id]);
+      if (!order.rowCount) throw notFound('Order');
+
+      // Inbox: the event id is unique, so a redelivered event is a no-op.
+      const ins = await c.query(
+        `INSERT INTO payment_events (id, order_id, type, amount) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
+        [ev.id, ev.data.order_id, ev.type, ev.data.amount],
+      );
+      if (!ins.rowCount) return { duplicate: true, paid: false };
+
+      if (ev.type !== 'payment.succeeded') return { duplicate: false, paid: false };
+      const upd = await c.query(`UPDATE orders SET paid = true, paid_at = now(), updated_at = now() WHERE id = $1 AND NOT paid`, [ev.data.order_id]);
+      await logEvent(c, ev.data.order_id, 'payment', { data: { event_id: ev.id, amount: ev.data.amount } });
+      return { duplicate: false, paid: upd.rowCount === 1 };
+    });
+    return { received: true, duplicate: result.duplicate, paid: result.paid };
+  });
+}
