@@ -31,7 +31,7 @@ function readActor(req: FastifyRequest): Actor {
   }
 }
 
-/** preHandler hook: requires a valid token whose role is one of `roles`. */
+/** onRequest hook (runs before body validation): requires a valid token whose role is one of `roles`. */
 export function requireRole(...roles: Role[]) {
   return async (req: FastifyRequest) => {
     const actor = readActor(req);
