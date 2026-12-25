@@ -20,16 +20,17 @@ flowchart LR
   subgraph "tomato-live (one Railway service)"
     API[HTTP API · Fastify]
     RELAY[Outbox relay]
-    DW[Dispatch worker · matching tick]
-    TW[Offer-timeout worker]
+    SCHED[Job scheduler · every DISPATCH_TICK_MS]
+    DW[Dispatch worker · concurrency 1]
     SW[Offline sweeper]
   end
 
   API --> PG[(Postgres)]
   API --> RG[(Redis GEO + last-seen)]
   RELAY --> PG
-  RELAY --> Q[(Redis · BullMQ)]
-  Q --> DW & TW
+  RELAY -->|match job| Q[(Redis · BullMQ)]
+  SCHED -->|tick job| Q
+  Q --> DW
   DW --> RG & PG
   API & DW -->|publish| PS[(Redis pub/sub)]
   PS --> API
@@ -67,6 +68,15 @@ assignment** (Hungarian algorithm). Each match becomes an offer that expires aft
 - DoorDash DeepRed: ML + optimization dispatch engine; later redesign separates a stateful coordinator
   from stateless optimization workers.
 
+**How the queue drives it.** Two kinds of job land on one BullMQ queue: a `match` job from the outbox relay
+the moment an order becomes READY, and a `tick` job from a BullMQ job scheduler every `DISPATCH_TICK_MS`.
+One worker with concurrency 1 runs both through the same function (`runDispatchTick`), so matching is serial
+(a single coordinator, as in DoorDash's redesign) and never runs inside an HTTP request. Each run first expires
+overdue offers, so the 30-second timeout needs no separate timer jobs.
+
+**Code:** `src/dispatch/matcher.ts` (the tick), `src/dispatch/hungarian.ts` (solver), `src/dispatch/offers.ts`
+(accept transaction), `src/dispatch/queue.ts` (queue and worker).
+
 **Simplified.** Cost = travel time from a physics estimate, not an ML score. One city, so one matrix per tick
 (the brief's 300 orders × 100 riders is small for an O(n³) Hungarian solve). Partitioning by H3 cell is
 supported by config (`DISPATCH_PARTITION_H3_RES`) but off by default.
@@ -78,16 +88,29 @@ Matching quality is the optimizer's job; **correctness is the database's job**, 
 | Invariant | Enforced by |
 |---|---|
 | One pending offer per order | partial unique index `offers(order_id) WHERE status='PENDING'` |
-| One pending offer per rider | partial unique index `offers(rider_id) WHERE status='PENDING'` |
+| One accepted offer per order | partial unique index `offers(order_id) WHERE status='ACCEPTED'` |
 | One rider per order | `UPDATE orders SET rider_id=$r WHERE id=$o AND rider_id IS NULL` |
 | Never over capacity | `UPDATE riders SET active_orders=active_orders+1 WHERE id=$r AND active_orders < capacity` + `CHECK (active_orders <= capacity)` |
 | Late accept rejected | `UPDATE offers SET status='ACCEPTED' WHERE id=$x AND status='PENDING' AND expires_at > now()` |
 
 Accept runs all three conditional updates in one transaction; any zero-row update rolls it back with a `409`.
+A rider may hold more pending offers than free slots (a batch is two offers); the capacity update at accept
+time is what guarantees the limit, and the matcher only offers up to the rider's free slots
+(capacity − accepted − pending).
 
 **Rider accepts after the timeout:** `expires_at > now()` fails, so the accept returns `409 OFFER_EXPIRED`
-even if the timeout job has not run yet. The timeout job marks the offer `EXPIRED`, and the order goes back
-into the next matching tick, excluding riders who already declined or let it expire.
+even if no tick has expired the offer yet. The next tick (at most `DISPATCH_TICK_MS` later) marks it `EXPIRED`
+and offers the order to the next best rider, excluding riders who already let it expire.
+
+### Measured (local, `npm run simulate`, 100 riders, 300 orders in 2 minutes, capacity 2)
+
+| Metric | Result |
+|---|---|
+| Orders assigned | 300 / 300 |
+| Double assignments | 0 (checked by the simulator from outside and in Postgres) |
+| Riders over capacity | 0 |
+| READY → rider assigned | 0.67 s average, 1.13 s p95 (includes the 1 s rider polling interval) |
+| Delivered / errors | 300 / 0 |
 
 ### Batching (bonus)
 
@@ -193,8 +216,8 @@ so we verify it the way Stripe's SDKs do:
 
 ## 8. AI support (M7)
 
-`POST /api/support/ask` uses Gemini function calling with tools that read real data: `get_order`,
-`get_rider_location`, `get_delay_reason`. Tools only return orders the caller may see. The system prompt
+`POST /api/support/ask` uses Gemini function calling with tools that read real data: `get_order_status`,
+`get_rider_location`, `get_delay_reason`, `list_recent_orders`. Tools only return orders the caller may see. The system prompt
 forbids stating anything not returned by a tool.
 
 - **Delay classifier** (rule-based, testable): `PAYMENT_PENDING`, `RESTAURANT_SLOW`, `NO_RIDER_AVAILABLE`,
@@ -232,6 +255,9 @@ Error format everywhere: `{"error": {"code": "...", "message": "...", "details":
 | POST | `/api/payments/webhook` | signed |
 | POST | `/api/support/ask` | customer, admin |
 | GET | `/api/admin/delays` | admin |
+| GET | `/api/admin/ai-keys` | admin (key-pool health, keys never shown) |
+| GET | `/api/orders/:id/tracking` | same as track, as JSON |
+| POST | `/api/auth/register` | public: customer, restaurant or rider |
 | POST | `/api/eval/actors` | only when `EVAL_HOOKS_ENABLED=true` |
 | GET | `/docs` | public |
 
