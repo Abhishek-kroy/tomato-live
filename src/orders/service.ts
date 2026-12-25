@@ -8,6 +8,7 @@ import { publish } from '../tracking/publish.js';
 import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
 import type { Point } from '../geo.js';
+import { learnResidual, travelSec } from '../tracking/eta.js';
 import { findTransition, STATUS_TIMESTAMP, type Status } from './stateMachine.js';
 
 export type OrderRow = {
@@ -205,6 +206,13 @@ export async function changeStatus(actor: Actor, orderId: string, to: Status, re
   // After commit: side effects outside the database.
   if ((to === 'DELIVERED' || to === 'CANCELLED') && updated.rider_id) {
     await redis.srem(riderOrdersKey(updated.rider_id), orderId);
+  }
+  if (to === 'DELIVERED' && updated.picked_up_at && updated.delivered_at) {
+    // Teach the ETA model how far off the physics estimate was for this drop-off area.
+    const dropoff = { lat: updated.dropoff_lat, lng: updated.dropoff_lng };
+    const predicted = travelSec({ lat: updated.pickup_lat, lng: updated.pickup_lng }, dropoff);
+    const actual = (updated.delivered_at.getTime() - updated.picked_up_at.getTime()) / 1000;
+    await learnResidual(dropoff, predicted, actual);
   }
   await publish(orderId, { type: 'status', status: updated.status, rider_id: updated.rider_id, at: new Date().toISOString() });
   return updated;
