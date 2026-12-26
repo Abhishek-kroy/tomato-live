@@ -4,6 +4,9 @@
 import { config } from '../config.js';
 import { withTx } from '../db/pool.js';
 import { dispatchQueue } from '../dispatch/queue.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('outbox');
 
 export async function relayOnce(): Promise<number> {
   return withTx(async (c) => {
@@ -17,11 +20,12 @@ export async function relayOnce(): Promise<number> {
       await q.add('match', { topic: row.topic, ...row.payload }, { removeOnComplete: true, removeOnFail: 100 });
     }
     await c.query('UPDATE outbox SET sent_at = now() WHERE id = ANY($1)', [rows.rows.map((r) => r.id)]);
+    log.debug({ count: rows.rowCount, topics: [...new Set(rows.rows.map((r) => r.topic))] }, 'outbox rows relayed to dispatch queue');
     return rows.rowCount;
   });
 }
 
-export function startOutboxRelay(log: (msg: string, data?: unknown) => void): () => Promise<void> {
+export function startOutboxRelay(): () => Promise<void> {
   let running = true;
   const loop = async () => {
     while (running) {
@@ -29,7 +33,7 @@ export function startOutboxRelay(log: (msg: string, data?: unknown) => void): ()
         const sent = await relayOnce();
         if (sent === 0) await new Promise((r) => setTimeout(r, config.OUTBOX_POLL_MS));
       } catch (err) {
-        log('outbox relay error', { err: (err as Error).message });
+        log.error({ err: (err as Error).message }, 'outbox relay error');
         await new Promise((r) => setTimeout(r, config.OUTBOX_POLL_MS));
       }
     }

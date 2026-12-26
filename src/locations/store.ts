@@ -5,6 +5,7 @@
 import { config } from '../config.js';
 import { redis } from '../redis.js';
 import type { Point } from '../geo.js';
+import { moduleLogger } from '../logger.js';
 
 const GEO_KEY = 'riders:geo';
 const SEEN_KEY = 'riders:lastseen';
@@ -46,9 +47,12 @@ export async function sweepOffline(now = Date.now()): Promise<string[]> {
   return stale;
 }
 
-export function startOfflineSweeper(onOffline: (ids: string[]) => void): () => Promise<void> {
+export function startOfflineSweeper(): () => Promise<void> {
+  const log = moduleLogger('locations');
   const timer = setInterval(() => {
-    sweepOffline().then((ids) => ids.length && onOffline(ids)).catch(() => {});
+    sweepOffline()
+      .then((ids) => ids.length && log.info({ count: ids.length }, 'riders went offline (no ping)'))
+      .catch((err) => log.error({ err: (err as Error).message }, 'offline sweep failed'));
   }, config.OFFLINE_SWEEP_MS);
   return async () => clearInterval(timer);
 }

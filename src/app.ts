@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import rateLimit from '@fastify/rate-limit';
@@ -7,11 +7,13 @@ import { config } from './config.js';
 import { errorBody, errorHandler } from './errors.js';
 import { redis } from './redis.js';
 import { pool } from './db/pool.js';
+import { logger } from './logger.js';
 
 export type Route = (app: FastifyInstance) => Promise<void> | void;
 
 export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: config.LOG_LEVEL } });
+  // Cast: pino's own Logger type is wider than Fastify's logger interface; at runtime they're the same object.
+  const app = Fastify({ loggerInstance: logger as FastifyBaseLogger });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   app.setErrorHandler(errorHandler);
