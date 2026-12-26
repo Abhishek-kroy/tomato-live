@@ -74,14 +74,25 @@ const schema = z.object({
     .string()
     .default('')
     .transform((s) => s.split(',').map((k) => k.trim()).filter(Boolean)),
-  GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
-  GEMINI_RPM_PER_KEY: int.positive().default(10),
+  // Free tier per project (AI Studio, Dec 2026): gemini-3.5-flash-lite 15 RPM / 500 RPD; gemini-3.6-flash 5 RPM / 20 RPD.
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_RPM_PER_KEY: int.positive().default(15),
   GEMINI_COOLDOWN_SEC: int.positive().default(60),
   GEMINI_BREAKER_FAILURES: int.positive().default(3),
+  // Unset = the model's default thinking level. Set only if a benchmark shows a better speed/accuracy trade-off.
+  GEMINI_THINKING_LEVEL: z.enum(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']).optional(),
   // The SDK sends this to Google as the request deadline; Google rejects anything under 10s with a 400.
-  // Gemini 3 models think before answering; LOW keeps each tool round fast enough for the free tier.
-  GEMINI_THINKING_LEVEL: z.enum(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']).default('LOW'),
   GEMINI_TIMEOUT_MS: int.min(10000).default(15000),
+
+  // Groq: second provider (OpenAI-compatible). Free tier (console.groq.com, Dec 2026): gpt-oss-120b 10 RPM / 100 RPD.
+  GROQ_API_KEYS: z
+    .string()
+    .default('')
+    .transform((s) => s.split(',').map((k) => k.trim()).filter(Boolean)),
+  GROQ_MODEL: z.string().default('openai/gpt-oss-120b'),
+  GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+  GROQ_RPM_PER_KEY: int.positive().default(10),
+  GROQ_TIMEOUT_MS: int.positive().default(10000),
 });
 
 export type Config = z.infer<typeof schema>;
