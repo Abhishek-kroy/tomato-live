@@ -10,6 +10,9 @@ import { riderOrdersKey } from '../locations/store.js';
 import type { Point } from '../geo.js';
 import { learnResidual, travelSec } from '../tracking/eta.js';
 import { findTransition, STATUS_TIMESTAMP, type Status } from './stateMachine.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('orders');
 
 export type OrderRow = {
   id: string;
@@ -124,6 +127,7 @@ export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey?:
           throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request body');
         }
         const existing = await findOrder(c, prev.rows[0].order_id);
+        log.info({ order_id: existing!.id, customer_id: actor.id }, 'order create replayed (same Idempotency-Key)');
         return { order: existing!, replayed: true };
       }
     }
@@ -151,6 +155,7 @@ export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey?:
       await c.query('UPDATE idempotency_keys SET order_id = $1 WHERE customer_id = $2 AND key = $3', [order.id, actor.id, idempotencyKey]);
     }
     await logEvent(c, order.id, 'created', { to: 'PLACED', actorRole: actor.role, actorId: actor.id });
+    log.info({ order_id: order.id, customer_id: actor.id, restaurant_id: body.restaurant_id, total, items: body.items.length }, 'order created');
     return { order, replayed: false };
   });
 }
@@ -213,7 +218,9 @@ export async function changeStatus(actor: Actor, orderId: string, to: Status, re
     const predicted = travelSec({ lat: updated.pickup_lat, lng: updated.pickup_lng }, dropoff);
     const actual = (updated.delivered_at.getTime() - updated.picked_up_at.getTime()) / 1000;
     await learnResidual(dropoff, predicted, actual);
+    log.debug({ order_id: orderId, predicted_sec: Math.round(predicted), actual_sec: Math.round(actual) }, 'eta model updated from delivery');
   }
   await publish(orderId, { type: 'status', status: updated.status, rider_id: updated.rider_id, at: new Date().toISOString() });
+  log.info({ order_id: orderId, to, by_role: actor.role, by_id: actor.id, rider_id: updated.rider_id, reason }, 'order status changed');
   return updated;
 }

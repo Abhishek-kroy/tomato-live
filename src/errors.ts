@@ -24,10 +24,13 @@ export function errorBody(code: string, message: string, details?: unknown) {
 
 export function errorHandler(err: FastifyError, req: FastifyRequest, reply: FastifyReply) {
   if (err instanceof AppError) {
+    // Expected rejections (409 races, 404s, 401s): info, with the code, so the log says why a request failed.
+    req.log.info({ code: err.code, status: err.status }, err.message);
     return reply.status(err.status).send(errorBody(err.code, err.message, err.details));
   }
   if (hasZodFastifySchemaValidationErrors(err)) {
     const details = err.validation.map((v) => ({ path: v.instancePath, message: v.message }));
+    req.log.info({ code: 'VALIDATION_ERROR', details }, 'request validation failed');
     return reply.status(400).send(errorBody('VALIDATION_ERROR', 'Request validation failed', details));
   }
   if (err.statusCode === 429) {

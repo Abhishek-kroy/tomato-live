@@ -6,6 +6,9 @@ import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
 import { logEvent, type OrderRow } from '../orders/service.js';
 import { publish } from '../tracking/publish.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('offers');
 
 export async function listOffers(actor: Actor, riderId: string) {
   assertSelf(actor, riderId);
@@ -70,5 +73,6 @@ export async function acceptOffer(actor: Actor, riderId: string, offerId: string
 
   await redis.sadd(riderOrdersKey(riderId), order.id);
   await publish(order.id, { type: 'status', status: order.status, rider_id: riderId, at: new Date().toISOString() });
+  log.info({ order_id: order.id, rider_id: riderId, offer_id: offerId }, 'offer accepted, rider assigned');
   return order;
 }

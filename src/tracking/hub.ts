@@ -2,6 +2,9 @@
 // Channels are subscribed when the first client for an order connects and dropped when the last leaves.
 import { createRedis } from '../redis.js';
 import { orderChannel } from './publish.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('tracking');
 
 type Listener = (message: string) => void;
 
@@ -25,6 +28,7 @@ export async function listen(orderId: string, fn: Listener): Promise<() => Promi
     set = new Set();
     listeners.set(channel, set);
     await sub().subscribe(channel);
+    log.debug({ channel, channels: listeners.size }, 'subscribed to order channel');
   }
   set.add(fn);
   return async () => {
@@ -32,6 +36,7 @@ export async function listen(orderId: string, fn: Listener): Promise<() => Promi
     if (set!.size === 0) {
       listeners.delete(channel);
       await sub().unsubscribe(channel);
+      log.debug({ channel, channels: listeners.size }, 'unsubscribed from order channel');
     }
   };
 }

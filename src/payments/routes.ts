@@ -6,6 +6,9 @@ import { AppError, notFound } from '../errors.js';
 import { withTx } from '../db/pool.js';
 import { logEvent } from '../orders/service.js';
 import { verifySignature } from './signature.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('payments');
 
 const eventBody = z.object({
   id: z.coerce.string().min(1),
@@ -29,7 +32,10 @@ export async function paymentRoutes(app: FastifyInstance) {
         config.WEBHOOK_SECRET,
         config.WEBHOOK_TOLERANCE_SEC,
       );
-      if (!check.ok) throw new AppError(401, `SIGNATURE_${check.reason}`, 'Webhook signature verification failed');
+      if (!check.ok) {
+        log.warn({ reason: check.reason, ip: req.ip }, 'payment webhook rejected: bad signature');
+        throw new AppError(401, `SIGNATURE_${check.reason}`, 'Webhook signature verification failed');
+      }
     },
   }, async (req) => {
     const ev = req.body;
@@ -49,6 +55,7 @@ export async function paymentRoutes(app: FastifyInstance) {
       await logEvent(c, ev.data.order_id, 'payment', { data: { event_id: ev.id, amount: ev.data.amount } });
       return { duplicate: false, paid: upd.rowCount === 1 };
     });
+    log.info({ event_id: ev.id, type: ev.type, order_id: ev.data.order_id, amount: ev.data.amount, ...result }, result.duplicate ? 'payment webhook duplicate ignored' : 'payment webhook processed');
     return { received: true, duplicate: result.duplicate, paid: result.paid };
   });
 }

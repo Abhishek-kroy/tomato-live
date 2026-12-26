@@ -15,6 +15,9 @@ import { angleBetweenDeg, bearingDeg, haversineKm, type Point } from '../geo.js'
 import { nearbyRiders, type NearbyRider } from '../locations/store.js';
 import { travelSec } from '../tracking/eta.js';
 import { hungarian, INFEASIBLE } from './hungarian.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('dispatch');
 
 type ReadyOrder = { id: string; pickup: Point; dropoff: Point; readyAt: Date; triedRiders: Set<string> };
 type Batch = { orders: ReadyOrder[]; pickup: Point; surge: boolean };
@@ -202,5 +205,6 @@ async function createOffers(batch: Batch, riderId: string): Promise<number> {
     );
     created += r.rowCount ?? 0;
   }
+  log.info({ rider_id: riderId, order_ids: batch.orders.map((o) => o.id), batch_id: batchId, surge: batch.surge, ttl_sec: config.OFFER_TTL_SEC }, 'offer sent to rider');
   return created;
 }

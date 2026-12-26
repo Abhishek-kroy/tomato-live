@@ -4,6 +4,9 @@ import { GoogleGenAI, type Content } from '@google/genai';
 import { config } from '../config.js';
 import { KeyPool } from './keypool.js';
 import { TOOL_DECLARATIONS } from './tools.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('gemini');
 
 const MAX_TOOL_ROUNDS = 4;
 
@@ -72,11 +75,17 @@ async function runWithKey(key: string, question: string, runTool: ToolRunner): P
 
 /** Tries healthy keys in turn. Returns null when no key is configured or all failed (caller falls back). */
 export async function askGemini(question: string, runTool: ToolRunner): Promise<GeminiAnswer | null> {
-  if (!keyPool.size || !config.GEMINI_MODEL) return null;
+  if (!keyPool.size || !config.GEMINI_MODEL) {
+    log.debug('gemini not configured, using fallback');
+    return null;
+  }
   const tried = new Set<string>();
   for (let attempt = 0; attempt < keyPool.size; attempt++) {
     const key = keyPool.pick(Date.now(), tried);
-    if (!key) return null;
+    if (!key) {
+      log.warn({ tried: tried.size, keys: keyPool.size }, 'no gemini key available (all cooling down or out of tokens)');
+      return null;
+    }
     tried.add(key);
     try {
       const out = await runWithKey(key, question, runTool);
@@ -85,8 +94,9 @@ export async function askGemini(question: string, runTool: ToolRunner): Promise<
       return { ...out, keyIndexTried: tried.size };
     } catch (err) {
       // Log why the call failed (status and message only, never the key) so a bad key or model shows up in the logs.
-      console.warn(JSON.stringify({ level: 40, msg: 'gemini call failed', key_index: tried.size - 1, status: errorStatus(err), error: String((err as Error).message ?? err).slice(0, 300) }));
-      keyPool.failure(key, errorStatus(err) === 429);
+      const status = errorStatus(err);
+      log.warn({ attempt: tried.size, status, retryable: isRetryable(err), model: config.GEMINI_MODEL, error: String((err as Error).message ?? err).slice(0, 300) }, 'gemini call failed');
+      keyPool.failure(key, status === 429);
       if (!isRetryable(err)) return null;
     }
   }

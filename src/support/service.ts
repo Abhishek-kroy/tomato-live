@@ -8,6 +8,9 @@ import { findOrder, canView, type OrderRow } from '../orders/service.js';
 import { snapshot } from '../tracking/snapshot.js';
 import { askGemini } from './gemini.js';
 import { delayFor, runTool } from './tools.js';
+import { moduleLogger } from '../logger.js';
+
+const log = moduleLogger('support');
 
 export type Intent = 'where' | 'why_late' | 'other';
 
@@ -53,7 +56,9 @@ export async function ask(actor: Actor, question: string, orderId?: string) {
   const [delay, snap] = await Promise.all([delayFor(order), snapshot(order)]);
 
   const prompt = `Order id: ${order.id}\nCustomer question: ${question}`;
+  const started = Date.now();
   const ai = await askGemini(prompt, (name, args) => runTool(actor, name, args));
+  log.info({ order_id: order.id, role: actor.role, intent, source: ai ? 'gemini' : 'fallback', tool_calls: ai?.toolCalls ?? [], delay: delay.reason, ms: Date.now() - started }, 'support question answered');
 
   return {
     order_id: order.id,

@@ -71,6 +71,7 @@ export async function actorRoutes(app: FastifyInstance) {
     await Promise.all(created.riders.map((rd) => placeRider(rd.id, randomNear(b.near, SPREAD_KM))));
     const body: Record<string, unknown> = { riders: created.riders, restaurants: created.restaurants, customers: created.customers };
     if (b.admins) body.admins = created.admins;
+    req.log.info({ riders: b.riders, restaurants: b.restaurants, customers: b.customers, admins: b.admins, rider_capacity: capacity }, 'eval hook: actors created');
     return reply.status(201).send(body);
   });
 }

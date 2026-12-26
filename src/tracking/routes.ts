@@ -48,6 +48,8 @@ export async function trackingRoutes(app: FastifyInstance) {
     const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     send('snapshot', initial);
     if (TERMINAL.has(initial.status)) return res.end();
+    const openedAt = Date.now();
+    req.log.info({ order_id: order.id, role: req.actor!.role }, 'tracking stream opened');
 
     let closed = false;
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), config.SSE_HEARTBEAT_MS);
@@ -62,6 +64,7 @@ export async function trackingRoutes(app: FastifyInstance) {
       clearInterval(heartbeat);
       void stop();
       res.end();
+      req.log.info({ order_id: order.id, open_sec: Math.round((Date.now() - openedAt) / 1000) }, 'tracking stream closed');
     }
     req.raw.on('close', close);
   });
