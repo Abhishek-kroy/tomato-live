@@ -1,0 +1,34 @@
+// Output check: an AI answer is used only if it is grounded in the real order data.
+// The prompt asks the model to stick to tool results; this enforces it in code, so a model
+// that invents or mixes up a status can never reach the customer (the template answer is used instead).
+import type { Status } from '../orders/stateMachine.js';
+
+/** Words that claim an order is in a status. */
+const CLAIMS: Record<Status, RegExp> = {
+  PLACED: /\bplaced\b|waiting for the restaurant/i,
+  ACCEPTED: /\baccepted\b|being prepared|preparing/i,
+  READY: /\bready\b/i,
+  PICKED_UP: /picked[ _]up|on (its|the) way|out for delivery/i,
+  DELIVERED: /\bdelivered\b/i,
+  CANCELLED: /\bcancel(l)?ed\b/i,
+};
+
+export type GroundingResult = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Rules:
+ *  1. the model called at least one tool (it read real data);
+ *  2. the answer names the real status;
+ *  3. it does not claim a terminal status (delivered / cancelled) the order is not in:
+ *     those are the claims that would hurt a customer most if wrong.
+ */
+export function checkGrounding(answer: string, status: Status, toolCalls: string[]): GroundingResult {
+  if (!toolCalls.length) return { ok: false, reason: 'no tool call' };
+  if (!CLAIMS[status].test(answer)) return { ok: false, reason: `does not state the real status ${status}` };
+  // "not delivered yet", "will be delivered", "once it is delivered" are not claims: drop those clauses first.
+  const claims = answer.replace(/\b(not|n't|never|yet to|will|once|until|before|after|when|soon)\b[^.,;!?]*/gi, '');
+  for (const terminal of ['DELIVERED', 'CANCELLED'] as const) {
+    if (terminal !== status && CLAIMS[terminal].test(claims)) return { ok: false, reason: `claims ${terminal} but status is ${status}` };
+  }
+  return { ok: true };
+}

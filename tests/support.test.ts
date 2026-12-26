@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { KeyPool } from '../src/support/keypool.js';
 import { classifyDelay } from '../src/support/delay.js';
 import { detectIntent } from '../src/support/service.js';
+import { checkGrounding } from '../src/support/grounding.js';
 import { pool } from '../src/db/pool.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
 
@@ -60,6 +61,26 @@ describe('intent detection', () => {
     ['my food is taking so long', 'why_late'],
     ['hello', 'other'],
   ])('%s -> %s', (q, intent) => expect(detectIntent(q)).toBe(intent));
+});
+
+describe('grounding check on AI answers', () => {
+  const tools = ['get_order_status'];
+  it.each([
+    ['Your order is picked up and on its way to you.', 'PICKED_UP', true],
+    ['Your order is being prepared by the restaurant.', 'ACCEPTED', true],
+    ['Your order is on its way and has not been delivered yet.', 'PICKED_UP', true],
+    ['It will be delivered once the rider picks it up; it is ready now.', 'READY', true],
+    ['Your order has been delivered.', 'PICKED_UP', false], // invented terminal status
+    ['Your order was cancelled.', 'ACCEPTED', false],
+    ['Your order is on its way.', 'ACCEPTED', false], // wrong status
+    ['Sorry, I could not find that.', 'READY', false], // does not state the real status
+  ] as const)('%s (real %s) -> %s', (answer, status, ok) => {
+    expect(checkGrounding(answer, status, tools).ok).toBe(ok);
+  });
+
+  it('rejects an answer that used no tool', () => {
+    expect(checkGrounding('Your order is delivered.', 'DELIVERED', [])).toEqual({ ok: false, reason: 'no tool call' });
+  });
 });
 
 describe('POST /api/support/ask (M7), no Gemini keys -> grounded fallback', () => {
