@@ -79,6 +79,8 @@ const schema = z.object({
   GEMINI_COOLDOWN_SEC: int.positive().default(60),
   GEMINI_BREAKER_FAILURES: int.positive().default(3),
   // The SDK sends this to Google as the request deadline; Google rejects anything under 10s with a 400.
+  // Gemini 3 models think before answering; LOW keeps each tool round fast enough for the free tier.
+  GEMINI_THINKING_LEVEL: z.enum(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH']).default('LOW'),
   GEMINI_TIMEOUT_MS: int.min(10000).default(15000),
 });
 

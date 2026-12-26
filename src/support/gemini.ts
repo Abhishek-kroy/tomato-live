@@ -1,6 +1,6 @@
 // Gemini function-calling loop with key failover.
 // On a retryable error (429, 5xx, timeout) the same request moves to the next healthy key.
-import { GoogleGenAI, type Content } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, type Content } from '@google/genai';
 import { config } from '../config.js';
 import { KeyPool } from './keypool.js';
 import { TOOL_DECLARATIONS } from './tools.js';
@@ -56,7 +56,12 @@ async function runWithKey(key: string, question: string, runTool: ToolRunner): P
     const res = await ai.models.generateContent({
       model: config.GEMINI_MODEL,
       contents,
-      config: { systemInstruction: SYSTEM_PROMPT, tools: [{ functionDeclarations: TOOL_DECLARATIONS }], temperature: 0 },
+      config: {
+        systemInstruction: SYSTEM_PROMPT,
+        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+        temperature: 0,
+        thinkingConfig: { thinkingLevel: ThinkingLevel[config.GEMINI_THINKING_LEVEL] },
+      },
     });
     const calls = res.functionCalls ?? [];
     if (!calls.length) return { text: (res.text ?? '').trim(), toolCalls };
