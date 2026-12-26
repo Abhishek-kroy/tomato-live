@@ -78,7 +78,8 @@ const schema = z.object({
   GEMINI_RPM_PER_KEY: int.positive().default(10),
   GEMINI_COOLDOWN_SEC: int.positive().default(60),
   GEMINI_BREAKER_FAILURES: int.positive().default(3),
-  GEMINI_TIMEOUT_MS: int.positive().default(8000),
+  // The SDK sends this to Google as the request deadline; Google rejects anything under 10s with a 400.
+  GEMINI_TIMEOUT_MS: int.min(10000).default(15000),
 });
 
 export type Config = z.infer<typeof schema>;
