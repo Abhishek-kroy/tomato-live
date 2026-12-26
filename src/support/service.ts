@@ -1,12 +1,15 @@
 // POST /api/support/ask: answer "where is my order?" / "why is it late?" from real data.
-// Gemini answers through tool calls; if Gemini is unavailable, a template answer is built
-// from the same tool results, so the reply is always grounded.
+// An AI model answers through tool calls (Gemini first, Groq if Gemini fails); an answer is used only if
+// it passes the grounding check. Otherwise a template answer is built from the same real data.
 import type { Actor } from '../auth.js';
 import { notFound } from '../errors.js';
 import { pool } from '../db/pool.js';
 import { findOrder, canView, type OrderRow } from '../orders/service.js';
 import { snapshot } from '../tracking/snapshot.js';
 import { askGemini } from './gemini.js';
+import { askGroq } from './groq.js';
+import { checkGrounding } from './grounding.js';
+import type { AiAnswer } from './llm.js';
 import { delayFor, runTool } from './tools.js';
 import { moduleLogger } from '../logger.js';
 
@@ -56,15 +59,29 @@ export async function ask(actor: Actor, question: string, orderId?: string) {
   const [delay, snap] = await Promise.all([delayFor(order), snapshot(order)]);
 
   const prompt = `Order id: ${order.id}\nCustomer question: ${question}`;
+  const tools = (name: string, args: Record<string, unknown>) => runTool(actor, name, args);
   const started = Date.now();
-  const ai = await askGemini(prompt, (name, args) => runTool(actor, name, args));
-  log.info({ order_id: order.id, role: actor.role, intent, source: ai ? 'gemini' : 'fallback', tool_calls: ai?.toolCalls ?? [], delay: delay.reason, ms: Date.now() - started }, 'support question answered');
+
+  // Provider chain: Gemini, then Groq. An answer is used only if it passes the grounding check;
+  // otherwise the next provider is tried, and last the template built from the same real data.
+  let ai: AiAnswer | null = null;
+  for (const provider of [askGemini, askGroq]) {
+    const answer = await provider(prompt, tools);
+    if (!answer) continue;
+    const grounded = checkGrounding(answer.text, order.status, answer.toolCalls);
+    if (grounded.ok) {
+      ai = answer;
+      break;
+    }
+    log.warn({ order_id: order.id, provider: answer.provider, reason: grounded.reason, answer: answer.text.slice(0, 200) }, 'ai answer rejected by grounding check');
+  }
+  log.info({ order_id: order.id, role: actor.role, intent, source: ai?.provider ?? 'fallback', tool_calls: ai?.toolCalls ?? [], delay: delay.reason, ms: Date.now() - started }, 'support question answered');
 
   return {
     order_id: order.id,
     intent,
     answer: ai?.text ?? (await fallbackAnswer(order, intent)),
-    source: ai ? 'gemini' : 'fallback',
+    source: ai?.provider ?? 'fallback',
     tool_calls: ai?.toolCalls ?? [],
     // The facts every answer is grounded in, so clients and graders can check it.
     facts: { status: order.status, rider_id: order.rider_id, eta: snap.eta, delay },

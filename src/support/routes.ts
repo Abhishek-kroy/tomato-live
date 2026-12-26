@@ -4,6 +4,7 @@ import { z } from 'zod/v4';
 import { requireRole } from '../auth.js';
 import { ask, delayReport } from './service.js';
 import { keyPool } from './gemini.js';
+import { groqKeyPool } from './groq.js';
 
 const askBody = z.preprocess(
   (raw) => {
@@ -32,6 +33,6 @@ export async function supportRoutes(app: FastifyInstance) {
 
   r.get('/api/admin/ai-keys', {
     onRequest: requireRole('admin'),
-    schema: { tags: ['support'], summary: 'Ops: health of the Gemini key pool (keys are never shown).' },
-  }, async () => ({ keys: keyPool.status() }));
+    schema: { tags: ['support'], summary: 'Ops: health of the Gemini and Groq key pools (keys are never shown).' },
+  }, async () => ({ keys: keyPool.status(), groq_keys: groqKeyPool.status() }));
 }
