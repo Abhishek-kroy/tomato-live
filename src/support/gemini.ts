@@ -84,6 +84,8 @@ export async function askGemini(question: string, runTool: ToolRunner): Promise<
       if (!out.text) return null;
       return { ...out, keyIndexTried: tried.size };
     } catch (err) {
+      // Log why the call failed (status and message only, never the key) so a bad key or model shows up in the logs.
+      console.warn(JSON.stringify({ level: 40, msg: 'gemini call failed', key_index: tried.size - 1, status: errorStatus(err), error: String((err as Error).message ?? err).slice(0, 300) }));
       keyPool.failure(key, errorStatus(err) === 429);
       if (!isRetryable(err)) return null;
     }
