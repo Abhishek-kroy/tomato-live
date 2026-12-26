@@ -17,7 +17,7 @@ flowchart LR
   RD[Rider] -->|ping every 5s, accept| API
   PAY[Payment provider] -->|signed webhook| API
 
-  subgraph "tomato-live (one Railway service)"
+  subgraph "tomato-live (one Docker service on Render; Redis inside, Postgres on Neon)"
     API[HTTP API · Fastify]
     RELAY[Outbox relay]
     SCHED[Job scheduler · every DISPATCH_TICK_MS]
@@ -34,7 +34,7 @@ flowchart LR
   DW --> RG & PG
   API & DW -->|publish| PS[(Redis pub/sub)]
   PS --> API
-  API --> GEM[Gemini · key pool]
+  API --> GEM[Gemini · key pool] -.->|fails| GRQ[Groq · key pool]
 ```
 
 | Module | Responsibility |
@@ -45,7 +45,7 @@ flowchart LR
 | `locations` | Ping ingestion, nearest-rider search, offline sweep |
 | `dispatch` | Batched matching, offers, timeouts, accept transaction |
 | `tracking` | Pub/sub fan-out, ETA |
-| `support` | Gemini tool calling, delay classifier, key pool, fallback |
+| `support` | AI tool calling (Gemini, then Groq), grounding check, delay classifier, key pools, template fallback |
 | `outbox` | Reliable hand-off from Postgres to the queue |
 | `config` | Every tunable from environment variables, validated at startup |
 
@@ -216,17 +216,35 @@ so we verify it the way Stripe's SDKs do:
 
 ## 8. AI support (M7)
 
-`POST /api/support/ask` uses Gemini function calling with tools that read real data: `get_order_status`,
+`POST /api/support/ask` uses LLM tool calling with tools that read real data: `get_order_status`,
 `get_rider_location`, `get_delay_reason`, `list_recent_orders`. Tools only return orders the caller may see. The system prompt
-forbids stating anything not returned by a tool.
+forbids stating anything not returned by a tool, and code enforces it:
+
+```
+question -> Gemini (gemini-3.5-flash-lite)      -- tool call forced on the first turn (mode ANY)
+              | error, 429, timeout, or answer fails the grounding check
+              v
+            Groq (openai/gpt-oss-120b)          -- tool_choice "required" on the first turn
+              | same conditions
+              v
+            template answer from the same tool data (always grounded)
+```
+
+- **Grounding check** (`support/grounding.ts`): an AI answer is used only if the model called a tool, the answer
+  states the order's real status, and it does not claim DELIVERED or CANCELLED when that is not the status.
+  This is output validation in code, not just a prompt rule, so "never invent a status" holds even if a model misbehaves.
+- **Why two providers:** free tiers are per provider and can change; vendor failover through a chain of providers
+  is the common production pattern (LLM gateways do the same). Both are OpenAI-style tool calling, so the tools are shared.
+- **Latency:** the SDK's own retries are off (`retryOptions.attempts = 1`): our chain decides what to retry, so one slow
+  call can't stack several timeouts. Timeouts are set from measured latency (`scripts/benchmark-ai.ts`, results in `benchmarks/`).
 
 - **Delay classifier** (rule-based, testable): `PAYMENT_PENDING`, `RESTAURANT_SLOW`, `NO_RIDER_AVAILABLE`,
   `RIDER_FAR`, `IN_TRANSIT_SLOW`, thresholds from env. Ops view: `GET /api/admin/delays`.
-- **Key pool:** `GEMINI_API_KEYS` (comma-separated). Per-key token bucket at `GEMINI_RPM_PER_KEY`; on `429`
-  the key cools down for the `Retry-After` time or `GEMINI_COOLDOWN_SEC`; a circuit breaker opens after
-  `GEMINI_BREAKER_FAILURES` errors. Each call times out after `GEMINI_TIMEOUT_MS`.
-- **Fallback:** if no key is healthy, a template answer built from the same tool data is returned, so the
-  answer is still grounded. Note: Gemini quotas are per Google Cloud project, so keys from one project share a limit.
+- **Key pools:** one per provider (`GEMINI_API_KEYS`, `GROQ_API_KEYS`, comma-separated). Per-key token bucket at the
+  free-tier rate (`GEMINI_RPM_PER_KEY`=15, `GROQ_RPM_PER_KEY`=10); on `429` the key cools down for `Retry-After` or
+  `GEMINI_COOLDOWN_SEC`; a circuit breaker opens after `GEMINI_BREAKER_FAILURES` errors. Gemini quotas are per
+  Google Cloud project, so keys from one project share a limit.
+- **Fallback:** if no provider gives a grounded answer, the template built from the same tool data is returned.
 
 ---
 

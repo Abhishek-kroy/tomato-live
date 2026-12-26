@@ -6,6 +6,10 @@ riders, no rider carries more than their capacity, and customers watch the rider
 
 - **Design and the reasoning behind it:** [ARCHITECTURE.md](ARCHITECTURE.md) (with industry and research sources)
 - **API docs (OpenAPI):** `/docs` on the running server
+- **Live:** https://tomato-live-d06d.onrender.com (docs at [`/docs`](https://tomato-live-d06d.onrender.com/docs))
+
+> **Free hosting note:** the live app runs on Render's free plan, which sleeps after 15 minutes without traffic.
+> The first request after a quiet spell can take up to about a minute while it wakes; everything after that is fast.
 
 ## What's inside
 
@@ -17,7 +21,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; database-enforced: never two riders per order, never over capacity |
 | M5 Live tracking | SSE stream with status, location and ETA events; ETA = physics estimate + learned correction |
 | M6 Payments | Stripe-style signed webhook; forged, stale and duplicate events rejected; orders can be accepted only once paid |
-| M7 AI support | Gemini function calling over real order data, multi-key failover, grounded fallback when AI is unavailable; delay classifier for ops |
+| M7 AI support | Tool calling over real order data: Gemini first, Groq if Gemini fails, then a template built from the same data. Every AI answer must pass a grounding check (it called a tool and states the real status). Delay classifier for ops |
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
 | Bonus | Order batching, surge-aware radius (H3), Redis-backed rate limiting |
 
@@ -40,14 +44,17 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `JWT_SECRET` | Signs tokens (16+ characters) |
 | `WEBHOOK_SECRET` | Payment webhook secret (`whsec_aiopen_r2_test` for the graders' tests) |
 | `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` |
-| `GEMINI_API_KEYS` | Comma-separated keys; empty means the grounded fallback answers |
+| `GEMINI_API_KEYS`, `GEMINI_MODEL` | Gemini keys (comma-separated) and model, default `gemini-3.5-flash-lite` |
+| `GROQ_API_KEYS`, `GROQ_MODEL` | Groq keys and model, default `openai/gpt-oss-120b`. With no AI keys at all, the template answers |
 | `PROCESS_ROLE` | `all` (default), or `api` / `worker` to scale them separately |
 
 ## Test
 
 ```bash
-npm test                    # 42 tests against real Postgres + Redis
+npm test                    # 51 tests against real Postgres + Redis
 npm run simulate            # 100 moving riders, 200 orders against a running server
+node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
+npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
 ```
 
 Tests use `TEST_DATABASE_URL` (default `postgres://postgres:postgres@localhost:5433/tomato_test`) and
@@ -59,7 +66,7 @@ BASE_URL=http://localhost:3000 RIDERS=100 ORDERS=300 DURATION_SEC=120 npm run si
 ```
 
 Local result: 300/300 assigned, 0 double assignments, 0 over capacity, 0.67 s average from READY to an
-accepted rider.
+accepted rider. Live (Render free plan, 0.1 CPU): 300/300 assigned, 0 double assignments, max 2 orders per rider, 0 errors.
 
 ## API
 
@@ -117,12 +124,23 @@ Common codes: `VALIDATION_ERROR` 400, `UNAUTHORIZED` 401, `SIGNATURE_*` 401, `FO
 `INVALID_TRANSITION` / `PAYMENT_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` / `OFFER_EXPIRED` / `RIDER_AT_CAPACITY` /
 `ALREADY_ASSIGNED` 409, `RATE_LIMITED` 429.
 
-## Deploy (Railway)
+## Deploy (Render + Neon, all free tiers)
 
-1. New project → deploy this GitHub repo; add **PostgreSQL** and **Redis** to the project.
-2. Service variables: `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `REDIS_URL=${{Redis.REDIS_URL}}`,
-   `JWT_SECRET`, `WEBHOOK_SECRET=whsec_aiopen_r2_test`, `EVAL_HOOKS_ENABLED=true`, `GEMINI_API_KEYS`, `NODE_ENV=production`.
-3. Railway detects Node and runs `npm run build` then `npm start`; set the health check path to `/health`.
+The live app is one Docker container on Render (Frankfurt) with Postgres on Neon (Frankfurt, same region).
+Redis runs inside the container (`docker-start.sh` starts it when `REDIS_URL` is unset): it holds only hot
+state (rider locations, the queue, pub/sub), which Postgres does not depend on for correctness.
+
+1. **Neon:** create a project in AWS Europe Central 1 (Frankfurt) and copy the **direct** connection string
+   (connection pooling off; the app keeps its own pool and runs migrations at startup).
+2. **Render:** New → Web Service → this repo, language **Docker**, region **Frankfurt**, instance **Free**,
+   health check path `/health`.
+3. Environment: `DATABASE_URL` (Neon), `JWT_SECRET` (generate), `WEBHOOK_SECRET=whsec_aiopen_r2_test`,
+   `EVAL_HOOKS_ENABLED=true`, `NODE_ENV=production`, `DATABASE_POOL_MAX=10`, `GEMINI_API_KEYS`, `GROQ_API_KEYS`.
+4. Every push to `main` redeploys. Check with `node scripts/verify-live.mjs <url>`.
+
+Free-tier limits that matter: Render sleeps after 15 min idle (about a minute to wake); Neon scales to zero after
+5 min idle (wakes in under a second); Gemini 3.5 Flash-Lite allows 15 requests/min and 500/day, Groq gpt-oss-120b
+10/min and 100/day, and support answers from the template when both are used up.
 
 ## Project layout
 
@@ -136,7 +154,7 @@ src/
   dispatch/          matcher tick, Hungarian solver, offers/accept, queue
   outbox/            transactional outbox and relay
   tracking/          SSE route, pub/sub hub, ETA
-  support/           Gemini loop, key pool, tools, delay classifier
+  support/           AI providers (Gemini, Groq), key pools, grounding check, tools, delay classifier
   actors/            registration and the eval hook
 migrations/          SQL, applied in order on start
 scripts/simulate.ts  load simulator
