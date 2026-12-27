@@ -25,7 +25,7 @@ export async function paymentRoutes(app: FastifyInstance) {
   app.withTypeProvider<ZodTypeProvider>().post('/api/payments/webhook', {
     schema: {
       tags: ['payments'],
-      summary: 'Signed payment webhook. Forged, stale (replayed) and duplicate events are rejected or ignored.',
+      summary: 'Signed payment webhook. A forged event or one older than 300 s gets 401; the same event again gets 200 with duplicate: true and changes nothing (processed once, as Stripe recommends).',
       security: [],
       body: eventBody,
     },

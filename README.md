@@ -47,6 +47,8 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `EVAL_MAX_ACTORS` | Most actors of each kind one hook call may create (1000) |
 | `EVAL_ADMIN_SECRET` | Optional. The hook also creates admins, but only for a caller sending this value in `X-Eval-Admin-Secret`; unset, it never does (an admin can read and cancel every order) |
 | `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire (or was released from it) is skipped for it for 120 s, then retried, so no order is stranded |
+| `UNASSIGNED_CANCEL_AFTER_SEC`, `UNPAID_CANCEL_AFTER_SEC` | Cancel a READY order no rider took (30 min) or an unpaid order (1 h); 0 turns a rule off |
+| `SUPPORT_RATE_LIMIT_MAX` | Per-user limit per window on `POST /api/support/ask` (20/min), on top of the general 600/min, since each question may cost an LLM call |
 | `RIDER_OFFLINE_AFTER_SEC`, `RIDER_RELEASE_GRACE_SEC` | Silent this long means offline (60 s), which also releases an accepted order before pickup; after a restart (Redis starts empty) releases wait 60 s so riders can ping again |
 | `IDEMPOTENCY_TTL_HOURS`, `IDEMPOTENCY_REAP_MS` | An order key is remembered for 24 h; expired keys are deleted every hour |
 | `GEMINI_API_KEYS`, `GEMINI_MODEL` | Gemini keys (comma-separated) and model, default `gemini-3.5-flash-lite` |
@@ -56,7 +58,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 141 tests against real Postgres + Redis (also run by GitHub Actions on every push)
+npm test                    # 145 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -135,6 +137,9 @@ Every status before `DELIVERED` has a way out, so no order can be stuck:
 A rider who goes silent for `RIDER_OFFLINE_AFTER_SEC` after accepting, before pickup, is released: the order goes
 back to dispatch and that rider is not offered it again. After pickup the food is with the rider, so the order is
 not released; support answers and the delay report say `RIDER_OFFLINE`.
+
+Service-level timeouts close what nobody can complete: a READY order no rider takes within
+`UNASSIGNED_CANCEL_AFTER_SEC` (30 min) and an order not paid within `UNPAID_CANCEL_AFTER_SEC` (1 h) are cancelled.
 
 ### Errors
 

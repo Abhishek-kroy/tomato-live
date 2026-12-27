@@ -119,6 +119,10 @@ order stays open to reassignment until pickup). After pickup nothing is released
 rider: the delay reason becomes `RIDER_OFFLINE` and ops can cancel. Redis keeps no data across a restart, so for
 `RIDER_RELEASE_GRACE_SEC` after a start the dispatcher releases nothing and gives riders time to ping again.
 
+**Service-level timeouts.** The same tick cancels a READY order that no rider has taken within
+`UNASSIGNED_CANCEL_AFTER_SEC` (30 min) and a PLACED order not paid within `UNPAID_CANCEL_AFTER_SEC` (1 h, like a
+payment session expiring). Picked-up orders are never auto-cancelled: the food is with a rider, so ops decide.
+
 ### Measured (local, `npm run simulate`, 100 riders, 300 orders in 2 minutes, capacity 2)
 
 | Metric | Result |
@@ -149,6 +153,11 @@ The accept transaction still enforces capacity.
 Uber H3: demand (READY orders) and supply (free riders) are counted per H3 cell (`SURGE_H3_RES`). When
 demand/supply exceeds `SURGE_RATIO_THRESHOLD`, the search radius widens by `SURGE_RADIUS_MULTIPLIER` and those
 orders are matched first. Such offers are stored and listed with `surge: true`.
+
+To see it live: put the only rider about 6 km from a restaurant (just outside `DISPATCH_RADIUS_KM` = 5) and make
+two of its orders READY. Two orders and no rider in the cell is a ratio of 2, above 1.5, so the radius widens to
+7.5 km and the rider's offer list shows both orders with `surge: true` (`tests/batching.test.ts`). With a rider
+already inside 5 km there is no shortage, so no surge, by design.
 
 ---
 
