@@ -13,7 +13,8 @@ const log = moduleLogger('payments');
 const eventBody = z.object({
   id: z.coerce.string().min(1),
   type: z.string().min(1),
-  data: z.object({ order_id: z.uuid(), amount: z.coerce.number().nonnegative() }),
+  // Money has whole paise only (as payment providers send integer minor units), so 1.0000000001 is rejected.
+  data: z.object({ order_id: z.uuid(), amount: z.coerce.number().nonnegative().refine((a) => Number(a.toFixed(2)) === a, 'amount has more than 2 decimal places') }),
 });
 
 export async function paymentRoutes(app: FastifyInstance) {
@@ -53,7 +54,7 @@ export async function paymentRoutes(app: FastifyInstance) {
       if (ev.type !== 'payment.succeeded') return { duplicate: false, paid: false };
       // A payment counts only if it pays this order in full, and a cancelled order cannot become paid.
       // Throwing rolls back the inbox row too, so a corrected event can still be delivered.
-      if (Math.abs(Number(ev.data.amount) - Number(order.rows[0].total)) > 0.005) {
+      if (Math.round(ev.data.amount * 100) !== Math.round(Number(order.rows[0].total) * 100)) {
         throw new AppError(409, 'AMOUNT_MISMATCH', `Payment amount ${ev.data.amount} does not equal the order total ${order.rows[0].total}`);
       }
       if (order.rows[0].status === 'CANCELLED') throw new AppError(409, 'ORDER_CANCELLED', 'Order is cancelled; payment not applied');
