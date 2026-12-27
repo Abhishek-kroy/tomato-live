@@ -46,6 +46,9 @@ export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
     await registerRateLimit(app, { max: config.RATE_LIMIT_MAX, timeWindow: config.RATE_LIMIT_WINDOW_MS, supportMax: config.SUPPORT_RATE_LIMIT_MAX, redis });
   }
 
+  // The bare live link opens the API docs, so a person clicking it sees the API, not a 404.
+  app.get('/', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/docs'));
+
   app.get('/health', { schema: { hide: true } }, async () => {
     await pool.query('SELECT 1');
     await redis.ping();

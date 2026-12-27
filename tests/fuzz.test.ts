@@ -180,3 +180,11 @@ describe('schema fuzzing: no bad value is a 500', () => {
     expect((await pay(app, order.id)).statusCode).toBe(200);
   });
 });
+
+describe('root URL', () => {
+  it('redirects to the API docs', async () => {
+    const res = await app.inject({ method: 'GET', url: '/' });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toBe('/docs');
+  });
+});
