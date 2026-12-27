@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { errorBody, errorHandler } from './errors.js';
 import { redis } from './redis.js';
 import { pool } from './db/pool.js';
+import { rateLimitKey } from './auth.js';
 import { logger } from './logger.js';
 
 export type Route = (app: FastifyInstance) => Promise<void> | void;
@@ -42,12 +43,12 @@ export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
   await app.register(swaggerUi, { routePrefix: '/docs' });
 
   if (config.RATE_LIMIT_ENABLED) {
-    // Shared Redis store so the limit holds across instances. Keyed by token when present, else IP.
+    // Shared Redis store so the limit holds across instances. Keyed by verified user, else IP (see rateLimitKey).
     await app.register(rateLimit, {
       max: config.RATE_LIMIT_MAX,
       timeWindow: config.RATE_LIMIT_WINDOW_MS,
       redis,
-      keyGenerator: (req) => req.headers.authorization ?? req.ip,
+      keyGenerator: rateLimitKey,
     });
   }
 

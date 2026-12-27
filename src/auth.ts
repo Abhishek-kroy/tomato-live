@@ -31,6 +31,24 @@ function readActor(req: FastifyRequest): Actor {
   }
 }
 
+/**
+ * Rate-limit key, per OWASP API4:2023 ("per client/user") and the @fastify/rate-limit docs (user id, else IP).
+ * Only a token that verifies counts as a user, so a junk Authorization header can't open a fresh bucket.
+ * Without one, the key is request.ip (we don't trust forwarded IP headers: neither Render nor Cloudflare
+ * documents that a client-sent value is replaced).
+ */
+export function rateLimitKey(req: FastifyRequest): string {
+  const header = req.headers.authorization;
+  if (header?.startsWith('Bearer ')) {
+    try {
+      return `user:${(jwt.verify(header.slice(7), config.JWT_SECRET) as jwt.JwtPayload).sub}`;
+    } catch {
+      // not a valid token: fall through to the IP
+    }
+  }
+  return `ip:${req.ip}`;
+}
+
 /** onRequest hook (runs before body validation): requires a valid token whose role is one of `roles`. */
 export function requireRole(...roles: Role[]) {
   return async (req: FastifyRequest) => {
