@@ -23,7 +23,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | M6 Payments | Stripe-style signed webhook (valid if any `v1` matches); forged and stale events rejected, a duplicate event is processed once (`200`, `duplicate: true`, as Stripe recommends); the amount must equal the order total in whole paise and a cancelled order cannot be paid; orders can be accepted only once paid |
 | M7 AI support | Tool calling over real order data: Gemini first, Groq if Gemini fails, then a template built from the same data. Every AI answer must pass a grounding check (it called a tool and states the real status). Delay classifier for ops |
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
-| Bonus | Order batching, surge-aware radius (H3), Redis-backed rate limiting keyed by verified user (else IP) |
+| Bonus | Order batching, including sequential batching (a new order joins a rider's unpicked one from the same place, same direction), surge-aware radius (H3), Redis-backed rate limiting keyed by verified user (else IP) |
 
 ## Run locally
 
@@ -54,7 +54,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 113 tests against real Postgres + Redis
+npm test                    # 118 tests against real Postgres + Redis
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/

@@ -123,6 +123,15 @@ FoodMatch-style: two READY orders are batched for one rider when they share a re
 `BATCH_MAX_PICKUP_KM`), are ready within `BATCH_WINDOW_SEC`, and their drop-off bearings differ by at most
 `BATCH_MAX_ANGLE_DEG`. Max `BATCH_MAX_SIZE` orders, and never above rider capacity.
 
+**Sequential batching.** Pairing within one tick alone rarely fires in real traffic: an order is offered within
+about a second of READY, so a second order from the same restaurant a few seconds later never meets it. So each
+tick first tries to add a new order to a rider who already holds an unpicked order (a pending offer, or accepted
+and not yet picked up) that passes the same three rules, if the rider has a free slot and is under
+`BATCH_MAX_SIZE`. Both offers then carry the same `batch_id`. This follows Uber Eats, which offers batches to a
+courier "one after another" and even while on a trip, and FoodMatch, where an assigned order stays open to
+reassignment until pickup. No order waits for a partner (no hold window), so assignment stays within seconds.
+The accept transaction still enforces capacity.
+
 ### Surge-aware assignment (bonus)
 
 Uber H3: demand (READY orders) and supply (free riders) are counted per H3 cell (`SURGE_H3_RES`). When
@@ -303,6 +312,7 @@ Error format everywhere: `{"error": {"code": "...", "message": "...", "details":
 
 - Reyes, Erera, Savelsbergh et al., *The Meal Delivery Routing Problem* (2018) — https://optimization-online.org/wp-content/uploads/2018/04/6571.pdf
 - Joshi et al., *Batching and Matching for Food Delivery in Dynamic Road Networks* — https://arxiv.org/abs/2008.12905
+- Uber Eats, batched orders (sequential offers, offers during a trip) — https://www.uber.com/en-AU/blog/triple-batching-for-restaurants
 - DoorDash, DeepRed dispatch — https://careersatdoordash.com/?p=5342 ; redesign coverage — https://infoq.com/news/2026/11/doordash-dispatch-redesign
 - Swiggy order assignment (Akka case study) — https://akka.io/blog/2x-latency-improvement-in-swiggy-ml-and-ai-platform
 - Uber, H3 — https://www.uber.com/blog/h3/
