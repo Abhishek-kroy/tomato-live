@@ -87,7 +87,13 @@ export function startOfflineSweeper(): () => Promise<void> {
   const log = moduleLogger('locations');
   const timer = setInterval(() => {
     sweepOffline()
-      .then((ids) => ids.length && log.info({ count: ids.length }, 'riders went offline (no ping)'))
+      .then(async (ids) => {
+        if (!ids.length) return;
+        log.info({ count: ids.length }, 'riders went offline (no ping)');
+        // Tell the customers of orders these riders carry (loaded here to avoid an import cycle with tracking).
+        const { notifyRidersOffline } = await import('../tracking/notify.js');
+        await notifyRidersOffline(ids);
+      })
       .catch((err) => log.error({ err: (err as Error).message }, 'offline sweep failed'));
   }, config.OFFLINE_SWEEP_MS);
   return async () => clearInterval(timer);

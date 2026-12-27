@@ -10,6 +10,7 @@ import { orderChannel } from '../src/tracking/publish.js';
 import { delayFor } from '../src/support/tools.js';
 import { findOrder } from '../src/orders/service.js';
 import { snapshot } from '../src/tracking/snapshot.js';
+import { notifyRidersOffline } from '../src/tracking/notify.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
 
 let app: FastifyInstance;
@@ -154,6 +155,26 @@ describe('ETA after a release', () => {
   });
 });
 
+describe('rider offline after pickup', () => {
+  it('sends the customer an eta event with no time, so the stream does not keep the old ETA', async () => {
+    const a = await actors(1);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    await accept(a, offer.rider_id, offer.id);
+    await setStatus(app, a.riders[0].token, id, 'PICKED_UP');
+
+    const sub = createRedis();
+    const got: unknown[] = [];
+    await sub.subscribe(orderChannel(id));
+    sub.on('message', (_c, m) => got.push(JSON.parse(m)));
+    expect(await notifyRidersOffline([a.riders[0].id])).toBe(1);
+    await new Promise((r) => setTimeout(r, 200));
+    await sub.quit();
+    expect(got).toContainEqual(expect.objectContaining({ type: 'eta', eta_seconds: null, leg: 'rider_offline' }));
+  });
+});
+
 describe('privacy after the order is closed', () => {
   it('the customer no longer sees the rider location once the order is delivered', async () => {
     const a = await actors(1);
@@ -205,13 +226,17 @@ describe('service-level timeouts', () => {
     const fresh = (await placeOrder(app, solo)).json().id;
     await pool.query(`UPDATE orders SET ready_at = now() - interval '31 minutes' WHERE id = $1`, [unassigned]);
     await pool.query(`UPDATE orders SET created_at = now() - interval '61 minutes' WHERE id = $1`, [unpaid]);
+    const paidIgnored = (await placeOrder(app, solo)).json().id;
+    await pay(app, paidIgnored);
+    await pool.query(`UPDATE orders SET paid_at = now() - interval '121 minutes' WHERE id = $1`, [paidIgnored]);
     const stuck = (await placeOrder(app, solo)).json().id;
     await pay(app, stuck);
     await setStatus(app, solo.restaurants[0].token, stuck, 'ACCEPTED');
     await pool.query(`UPDATE orders SET accepted_at = now() - interval '121 minutes' WHERE id = $1`, [stuck]);
 
     const tick = await runDispatchTick();
-    expect(tick.autoCancelled).toBe(3);
+    expect(tick.autoCancelled).toBe(4);
+    expect((await findOrder(pool, paidIgnored))!.cancel_reason).toBe('auto-cancelled: paid but not accepted by the restaurant within 7200 s');
     expect((await findOrder(pool, stuck))!.cancel_reason).toBe('auto-cancelled: not ready within 7200 s of being accepted');
     expect((await findOrder(pool, unassigned))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: no rider accepted within 1800 s' });
     expect((await findOrder(pool, unpaid))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: not paid within 3600 s' });
