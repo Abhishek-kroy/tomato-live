@@ -1,0 +1,372 @@
+{
+  "at": "2026-12-27T05:22:19.544Z",
+  "config": {
+    "gemini_model": "gemini-3.5-flash-lite",
+    "gemini_thinking": "model default",
+    "gemini_timeout_ms": 15000,
+    "groq_model": "openai/gpt-oss-120b",
+    "groq_timeout_ms": 10000
+  },
+  "summary": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "questions": 12,
+      "answered": 11,
+      "grounded": 10,
+      "p50_ms": 4804,
+      "p95_ms": 8010,
+      "max_ms": 8010
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "questions": 12,
+      "answered": 12,
+      "grounded": 11,
+      "p50_ms": 1234,
+      "p95_ms": 1903,
+      "max_ms": 1903
+    }
+  ],
+  "rows": [
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "PLACED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1903,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is placed and waiting for the restaurant; it’s expected to be ready in about 19 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "PLACED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 6539,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order has been placed and is waiting for the restaurant. It is expected to arrive in about 19 minutes."
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "PLACED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1383,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is still in the “placed and waiting for the restaurant” stage, so the restaurant hasn’t started preparing it yet. It’s expected to be ready in about 19 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "PLACED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 3139,
+      "tool_calls": [
+        "get_order_status",
+        "get_delay_reason"
+      ],
+      "answer": "Your order has been placed and is waiting for the restaurant. It is currently on track, with an estimated time of 19 minutes from now."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "ACCEPTED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 3004,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is currently being prepared by the restaurant, and the estimated time of arrival is about 4 minutes from now."
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "ACCEPTED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1109,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is being prepared by the restaurant and should be ready in about 4 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "ACCEPTED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1156,
+      "tool_calls": [
+        "get_delay_reason"
+      ],
+      "answer": "Your order is currently being prepared by the restaurant, which is taking longer than usual right now. We apologize for the wait and appreciate your patience!"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "ACCEPTED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1022,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is still being prepared by the restaurant and should be ready in about 4 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "READY",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 3726,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is currently ready at the restaurant. It is expected to arrive in about 4 minutes!"
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "READY",
+      "question": "Why is my order taking so long?",
+      "ok": false,
+      "grounded": false,
+      "reason": "no answer (error or timeout, see logs)",
+      "ms": 627,
+      "tool_calls": [],
+      "answer": ""
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "READY",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1234,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is ready at the restaurant and is waiting for a rider to be assigned. It should be picked up shortly."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "PICKED_UP",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 4804,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order has been picked up and is on its way to you. It should arrive in about 2 minutes!"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "READY",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1160,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order is ready at the restaurant and is waiting for a rider to be assigned; it should be picked up in about 4 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "PICKED_UP",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 4907,
+      "tool_calls": [
+        "get_order_status",
+        "get_delay_reason"
+      ],
+      "answer": "Your order has been picked up and is on its way to you, with an estimated arrival in 2 minutes. It is taking a little longer than expected due to traffic."
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "PICKED_UP",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1151,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order has been picked up and is on its way to you; it should arrive in about 2 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "DELIVERED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 5516,
+      "tool_calls": [
+        "get_order_status",
+        "get_rider_location"
+      ],
+      "answer": "Your order has been delivered."
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "PICKED_UP",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1264,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order has been picked up and is on its way to you, and it should arrive in about 2 minutes."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "DELIVERED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 8010,
+      "tool_calls": [
+        "get_delay_reason"
+      ],
+      "answer": "Your order has already been delivered! Let me know if you need help with anything else."
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "DELIVERED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 971,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order has been delivered."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "CANCELLED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 2346,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order was cancelled, so it is not on its way. Let me know if you need help with anything else!"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "DELIVERED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 1426,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order has already been delivered."
+    },
+    {
+      "provider": "gemini",
+      "model": "gemini-3.5-flash-lite",
+      "status": "CANCELLED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": false,
+      "reason": "claims DELIVERED but status is CANCELLED",
+      "ms": 7628,
+      "tool_calls": [
+        "get_delay_reason"
+      ],
+      "answer": "I'm sorry, but your order has been cancelled so it won't be delivered. Please let me know if you need help placing a new order!"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "CANCELLED",
+      "question": "Where is my order?",
+      "ok": true,
+      "grounded": true,
+      "reason": "",
+      "ms": 864,
+      "tool_calls": [
+        "get_order_status"
+      ],
+      "answer": "Your order was cancelled. If you’d like to place a new order or need a refund, just let us know!"
+    },
+    {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b",
+      "status": "CANCELLED",
+      "question": "Why is my order taking so long?",
+      "ok": true,
+      "grounded": false,
+      "reason": "claims DELIVERED but status is CANCELLED",
+      "ms": 1556,
+      "tool_calls": [
+        "get_order_status",
+        "get_delay_reason"
+      ],
+      "answer": "Your order was cancelled, so it isn’t being prepared or delivered. If you’d like a refund or to place a new order, please let us know."
+    }
+  ]
+}

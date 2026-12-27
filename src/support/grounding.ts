@@ -27,8 +27,9 @@ export function checkGrounding(answer: string, status: Status, toolCalls: string
   if (!toolCalls.length) return { ok: false, reason: 'no tool call' };
   if (!CLAIMS[status].test(answer)) return { ok: false, reason: `does not state the real status ${status}` };
   if (/\b\d{1,2}:\d{2}\b/.test(answer)) return { ok: false, reason: 'gives a clock time' };
-  // "not delivered yet", "will be delivered", "once it is delivered" are not claims: drop those clauses first.
-  const claims = answer.replace(/\b(not|n't|never|yet to|will|once|until|before|after|when|soon)\b[^.,;!?]*/gi, '');
+  // "not delivered yet", "will be delivered", "won't be delivered" are not claims: drop those clauses first.
+  // n't has no word boundary before it ("won't", "isn’t"), and models also use the curly apostrophe.
+  const claims = answer.replace(/(\b(not|never|yet to|will|once|until|before|after|when|soon)\b|n['’]t\b)[^.,;!?]*/gi, '');
   for (const terminal of ['DELIVERED', 'CANCELLED'] as const) {
     if (terminal !== status && CLAIMS[terminal].test(claims)) return { ok: false, reason: `claims ${terminal} but status is ${status}` };
   }
