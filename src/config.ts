@@ -57,6 +57,8 @@ const schema = z.object({
   CITY_SPEED_KMPH: num.positive().default(20),
   ROUTE_CIRCUITY_FACTOR: num.min(1).default(1.3),
   ETA_BUFFER_SEC: int.nonnegative().default(60),
+  // ETA stage "rider assignment" when no free rider is in range yet: expected time to get one to the restaurant.
+  ETA_ASSIGN_WAIT_SEC: int.nonnegative().default(300),
   ETA_RESIDUAL_ALPHA: num.min(0).max(1).default(0.2),
   DEFAULT_PREP_TIME_SEC: int.nonnegative().default(900),
 

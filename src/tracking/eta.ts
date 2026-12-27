@@ -1,9 +1,12 @@
 // ETA = physics estimate + learned correction (after Uber's DeepETA "routing estimate + residual" idea),
 // plus remaining kitchen prep time and a safety buffer (as Zomato is reported to do).
+// Stages follow DoorDash's ETA breakdown: rider assignment, travel to restaurant, pickup, travel to customer.
 import { latLngToCell } from 'h3-js';
 import { config } from '../config.js';
 import { redis } from '../redis.js';
 import { haversineKm, type Point } from '../geo.js';
+import { pool } from '../db/pool.js';
+import { nearbyRiders } from '../locations/store.js';
 
 const RESIDUAL_KEY = 'eta:residual';
 const RESIDUAL_H3_RES = 8;
@@ -40,7 +43,17 @@ export type EtaInput = {
   now?: number;
 };
 
-export type Eta = { eta_seconds: number; eta_at: string; leg: 'to_restaurant' | 'to_customer' | 'waiting' };
+export type Eta = { eta_seconds: number; eta_at: string; leg: 'to_restaurant' | 'to_customer' | 'waiting' | 'waiting_for_rider' };
+
+/** Travel seconds of the nearest online rider with a free slot to p, or null if none is within the dispatch radius. */
+export async function nearestFreeRiderSec(p: Point): Promise<number | null> {
+  const near = await nearbyRiders(p, config.DISPATCH_RADIUS_KM, config.DISPATCH_MAX_CANDIDATES);
+  if (!near.length) return null;
+  const free = await pool.query<{ id: string }>('SELECT id FROM riders WHERE id = ANY($1) AND active_orders < capacity', [near.map((r) => r.riderId)]);
+  const freeIds = new Set(free.rows.map((r) => r.id));
+  const nearest = near.find((r) => freeIds.has(r.riderId)); // near is sorted nearest first
+  return nearest ? travelSec(nearest.location, p) : null;
+}
 
 export async function computeEta(o: EtaInput): Promise<Eta | null> {
   if (o.status === 'DELIVERED' || o.status === 'CANCELLED') return null;
@@ -59,8 +72,10 @@ export async function computeEta(o: EtaInput): Promise<Eta | null> {
     seconds = Math.max(travelSec(o.riderAt, o.pickup), prepLeft) + lastLeg;
     leg = 'to_restaurant';
   } else {
-    seconds = prepLeft + lastLeg;
-    leg = 'waiting';
+    // No rider yet: the assignment stage. The rider's trip to the restaurant overlaps the kitchen prep.
+    const toRestaurant = await nearestFreeRiderSec(o.pickup);
+    seconds = Math.max(prepLeft, toRestaurant ?? config.ETA_ASSIGN_WAIT_SEC) + lastLeg;
+    leg = toRestaurant === null ? 'waiting_for_rider' : 'waiting';
   }
   seconds = Math.max(0, Math.round(seconds + config.ETA_BUFFER_SEC));
   return { eta_seconds: seconds, eta_at: new Date(now + seconds * 1000).toISOString(), leg };
