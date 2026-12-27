@@ -21,6 +21,13 @@ export async function getLocation(riderId: string): Promise<Point | null> {
   return pos ? { lng: Number(pos[0]), lat: Number(pos[1]) } : null;
 }
 
+/** Locations of many riders in one Redis call (null where a rider has none). */
+export async function getLocations(riderIds: string[]): Promise<(Point | null)[]> {
+  if (!riderIds.length) return [];
+  const pos = await redis.geopos(GEO_KEY, ...riderIds);
+  return pos.map((p) => (p ? { lng: Number(p[0]), lat: Number(p[1]) } : null));
+}
+
 export async function isOnline(riderId: string, now = Date.now()): Promise<boolean> {
   const seen = await redis.zscore(SEEN_KEY, riderId);
   return seen !== null && now - Number(seen) <= config.RIDER_OFFLINE_AFTER_SEC * 1000;

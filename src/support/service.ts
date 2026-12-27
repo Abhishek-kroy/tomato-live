@@ -6,6 +6,8 @@ import { notFound } from '../errors.js';
 import { pool } from '../db/pool.js';
 import { findOrder, canView, type OrderRow } from '../orders/service.js';
 import { snapshot } from '../tracking/snapshot.js';
+import { getLocations } from '../locations/store.js';
+import { classifyDelay } from './delay.js';
 import { askGemini } from './gemini.js';
 import { askGroq } from './groq.js';
 import { checkGrounding } from './grounding.js';
@@ -81,8 +83,25 @@ export async function ask(actor: Actor, question: string, orderId?: string) {
 
 /** Ops view: active orders grouped by classified delay reason. */
 export async function delayReport() {
-  const r = await pool.query<OrderRow>(`SELECT * FROM orders WHERE status NOT IN ('DELIVERED', 'CANCELLED') ORDER BY created_at LIMIT 1000`);
-  const rows = await Promise.all(r.rows.map(async (o) => ({ order_id: o.id, status: o.status, ...(await delayFor(o, 'ops')) })));
+  // One query (with each restaurant's prep time) and one Redis call for all rider locations.
+  const r = await pool.query<OrderRow & { prep_time_sec: number }>(
+    `SELECT o.*, r.prep_time_sec FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+      WHERE o.status NOT IN ('DELIVERED', 'CANCELLED') ORDER BY o.created_at LIMIT 1000`,
+  );
+  const withRider = r.rows.filter((o) => o.rider_id);
+  const locations = await getLocations(withRider.map((o) => o.rider_id!));
+  const riderAt = new Map(withRider.map((o, i) => [o.id, locations[i]]));
+  const now = Date.now();
+  const rows = r.rows.map((o) => ({
+    order_id: o.id,
+    status: o.status,
+    ...classifyDelay({
+      status: o.status, paid: o.paid, rider_id: o.rider_id, created_at: o.created_at, accepted_at: o.accepted_at,
+      ready_at: o.ready_at, picked_up_at: o.picked_up_at, prep_time_sec: o.prep_time_sec,
+      pickup: { lat: o.pickup_lat, lng: o.pickup_lng }, dropoff: { lat: o.dropoff_lat, lng: o.dropoff_lng },
+      riderAt: riderAt.get(o.id) ?? null,
+    }, now, 'ops'),
+  }));
   const counts: Record<string, number> = {};
   for (const row of rows) counts[row.reason] = (counts[row.reason] ?? 0) + 1;
   return { counts, delayed: rows.filter((x) => x.reason !== 'ON_TIME') };
