@@ -42,3 +42,15 @@ describe('ETA while no rider is assigned', () => {
     expect((await eta())!.leg).toBe('waiting_for_rider');
   });
 });
+
+describe('ETA edge cases (round 3 findings)', () => {
+  it('gives no ETA for an unpaid order, which cannot move yet', async () => {
+    expect(await computeEta({ status: 'PLACED', rider_id: null, pickup, dropoff, prepTimeSec: 600, acceptedAt: null, riderAt: null, paid: false })).toBeNull();
+  });
+
+  it('estimates a picked-up order from the restaurant when the rider location is unknown', async () => {
+    const e = (await computeEta({ status: 'PICKED_UP', rider_id: a.riders[0].id, pickup, dropoff, prepTimeSec: 0, acceptedAt: null, riderAt: null }))!;
+    expect(e.leg).toBe('to_customer');
+    expect(e.eta_seconds).toBe(Math.round(lastLeg + config.ETA_BUFFER_SEC));
+  });
+});

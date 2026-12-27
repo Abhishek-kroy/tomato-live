@@ -9,6 +9,7 @@ import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
 import type { Point } from '../geo.js';
 import { config } from '../config.js';
+import { snapshot } from '../tracking/snapshot.js';
 import { learnResidual, travelSec } from '../tracking/eta.js';
 import { findTransition, STATUS_TIMESTAMP, type Status } from './stateMachine.js';
 import { moduleLogger } from '../logger.js';
@@ -238,6 +239,9 @@ export async function changeStatus(actor: Actor, orderId: string, to: Status, re
     log.debug({ order_id: orderId, predicted_sec: Math.round(predicted), actual_sec: Math.round(actual) }, 'eta model updated from delivery');
   }
   await publish(orderId, { type: 'status', status: updated.status, rider_id: updated.rider_id, at: new Date().toISOString() });
+  // A status change changes the ETA (e.g. READY ends the prep wait), so send a fresh one now, not at the next ping.
+  const { eta } = await snapshot(updated);
+  if (eta) await publish(orderId, { type: 'eta', ...eta });
   log.info({ order_id: orderId, to, by_role: actor.role, by_id: actor.id, rider_id: updated.rider_id, reason }, 'order status changed');
   return updated;
 }

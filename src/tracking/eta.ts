@@ -40,6 +40,8 @@ export type EtaInput = {
   prepTimeSec: number;
   acceptedAt: Date | null;
   riderAt: Point | null;
+  /** false for an unpaid order: it can't move until paid, so it gets no ETA. */
+  paid?: boolean;
   now?: number;
 };
 
@@ -57,6 +59,8 @@ export async function nearestFreeRiderSec(p: Point): Promise<number | null> {
 
 export async function computeEta(o: EtaInput): Promise<Eta | null> {
   if (o.status === 'DELIVERED' || o.status === 'CANCELLED') return null;
+  // An unpaid order can't be accepted, so any time we gave would be invented (found by the black-box breaker).
+  if (o.status === 'PLACED' && o.paid === false) return null;
   const now = o.now ?? Date.now();
   const sinceAccepted = o.acceptedAt ? (now - o.acceptedAt.getTime()) / 1000 : 0;
   const prepLeft = o.status === 'PLACED' ? o.prepTimeSec : o.status === 'ACCEPTED' ? Math.max(0, o.prepTimeSec - sinceAccepted) : 0;
@@ -64,8 +68,9 @@ export async function computeEta(o: EtaInput): Promise<Eta | null> {
 
   let seconds: number;
   let leg: Eta['leg'];
-  if (o.status === 'PICKED_UP' && o.riderAt) {
-    seconds = travelSec(o.riderAt, o.dropoff) + (await residualSec(o.dropoff));
+  if (o.status === 'PICKED_UP') {
+    // No location yet (e.g. Redis restarted): estimate from the restaurant, where the rider just was.
+    seconds = travelSec(o.riderAt ?? o.pickup, o.dropoff) + (await residualSec(o.dropoff));
     leg = 'to_customer';
   } else if (o.rider_id && o.riderAt) {
     // The rider can't leave the restaurant before the food is ready.

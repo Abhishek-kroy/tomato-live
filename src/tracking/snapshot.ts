@@ -23,6 +23,7 @@ export async function snapshot(o: OrderRow): Promise<Snapshot> {
     prepTimeSec: prep.rows[0]?.prep_time_sec ?? 0,
     acceptedAt: o.accepted_at,
     riderAt,
+    paid: o.paid,
   });
   return { order_id: o.id, status: o.status, rider_id: o.rider_id, rider_location: riderAt, eta };
 }
