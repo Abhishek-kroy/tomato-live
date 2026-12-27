@@ -15,15 +15,15 @@ riders, no rider carries more than their capacity, and customers watch the rider
 
 | Requirement | How |
 |---|---|
-| M1 Auth and roles | JWT with `customer` / `restaurant` / `rider` / `admin`; Zod validation; one error format `{"error": {"code", "message", "details"}}` |
-| M2 State machine | `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` plus cancellation rules; each change is a guarded SQL update; `Idempotency-Key` required on order creation (400 `IDEMPOTENCY_KEY_MISSING` without it), keys expire after `IDEMPOTENCY_TTL_HOURS` |
+| M1 Auth and roles | JWT with `customer` / `restaurant` / `rider` / `admin`; one input policy for every field (`src/schemas.ts`: no control characters, no empty-string numbers, whole-paise money), fuzz-tested so no bad value is a 500; one error format `{"error": {"code", "message", "details"}}` |
+| M2 State machine | `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` plus cancellation rules that leave no order stuck (see [Cancellation](#cancellation)); each change is a guarded SQL update; `Idempotency-Key` required on order creation (400 `IDEMPOTENCY_KEY_MISSING` without it), keys expire after `IDEMPOTENCY_TTL_HOURS` |
 | M3 Rider locations | Redis GEO + last-seen sorted set, no database write per ping; riders silent for 60 s go offline (found and removed in one atomic Lua script); latitudes limited to ±85.05° (the Redis GEO limit) |
-| M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; database-enforced: never two riders per order, never over capacity |
+| M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; an order whose rider goes offline before pickup goes back to dispatch; database-enforced: never two riders per order, never over capacity; `GET /api/eval/invariants` counts any violation |
 | M5 Live tracking | SSE stream with status, location and ETA events (subscribes before the snapshot, so no event is lost); ETA = rider-assignment stage + physics estimate + learned correction |
 | M6 Payments | Stripe-style signed webhook (valid if any `v1` matches); forged and stale events rejected, a duplicate event is processed once (`200`, `duplicate: true`, as Stripe recommends); the amount must equal the order total in whole paise and a cancelled order cannot be paid; orders can be accepted only once paid |
 | M7 AI support | Tool calling over real order data: Gemini first, Groq if Gemini fails, then a template built from the same data. Every AI answer must pass a grounding check (it called a tool and states the real status). Delay classifier for ops |
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
-| Bonus | Order batching, including sequential batching (a new order joins a rider's unpicked one from the same place, same direction), surge-aware radius (H3), Redis-backed rate limiting keyed by verified user (else IP) |
+| Bonus | Order batching, including sequential batching (a new order joins a rider's unpicked one from the same place, same direction), surge-aware radius (H3; such offers carry `surge: true`), Redis-backed rate limiting keyed by verified user (else IP) |
 
 ## Run locally
 
@@ -43,9 +43,11 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `DATABASE_URL`, `REDIS_URL` | Postgres and Redis |
 | `JWT_SECRET` | Signs tokens (16+ characters) |
 | `WEBHOOK_SECRET` | Payment webhook secret (`whsec_aiopen_r2_test` for the graders' tests) |
-| `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` (riders, restaurants, customers) |
+| `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` (riders, restaurants, customers) and `GET /api/eval/invariants` |
+| `EVAL_MAX_ACTORS` | Most actors of each kind one hook call may create (1000) |
 | `EVAL_ADMIN_SECRET` | Optional. The hook also creates admins, but only for a caller sending this value in `X-Eval-Admin-Secret`; unset, it never does (an admin can read and cancel every order) |
-| `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire is skipped for it for 120 s, then retried, so no order is stranded |
+| `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire (or was released from it) is skipped for it for 120 s, then retried, so no order is stranded |
+| `RIDER_OFFLINE_AFTER_SEC`, `RIDER_RELEASE_GRACE_SEC` | Silent this long means offline (60 s), which also releases an accepted order before pickup; after a restart (Redis starts empty) releases wait 60 s so riders can ping again |
 | `IDEMPOTENCY_TTL_HOURS`, `IDEMPOTENCY_REAP_MS` | An order key is remembered for 24 h; expired keys are deleted every hour |
 | `GEMINI_API_KEYS`, `GEMINI_MODEL` | Gemini keys (comma-separated) and model, default `gemini-3.5-flash-lite` |
 | `GROQ_API_KEYS`, `GROQ_MODEL` | Groq keys and model, default `openai/gpt-oss-120b`. With no AI keys at all, the template answers |
@@ -54,7 +56,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 118 tests against real Postgres + Redis
+npm test                    # 141 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -90,6 +92,7 @@ All routes except the webhook, registration and test hooks need `Authorization: 
 | POST | `/api/support/ask` `{"question", "order_id"?}` | customer, admin |
 | GET | `/api/admin/delays` | admin |
 | POST | `/api/eval/actors` | test hook, when `EVAL_HOOKS_ENABLED=true` |
+| GET | `/api/eval/invariants` | test hook: counts of double assignments and capacity violations (all must be 0) |
 
 Order body:
 
@@ -113,9 +116,24 @@ also works. The stream sends:
 | `snapshot` | on connect: `status`, `rider_id`, `rider_location`, `eta` |
 | `status` | every status change, including rider assignment |
 | `location` | each rider ping: `lat`, `lng` |
-| `eta` | after each ping and each status change: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`) |
+| `eta` | after each ping, each status change and each rider assignment or release: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`) |
 
 A `: heartbeat` comment every 15 s keeps proxies from closing the stream; it closes after `DELIVERED` or `CANCELLED`.
+
+### Cancellation
+
+Every status before `DELIVERED` has a way out, so no order can be stuck:
+
+| Status | Who can cancel |
+|---|---|
+| `PLACED` | customer, restaurant, admin |
+| `ACCEPTED` | restaurant, admin |
+| `READY` | customer and restaurant while no rider is assigned (`409 RIDER_ASSIGNED` after), admin always |
+| `PICKED_UP` | admin only (a lost delivery) |
+
+A rider who goes silent for `RIDER_OFFLINE_AFTER_SEC` after accepting, before pickup, is released: the order goes
+back to dispatch and that rider is not offered it again. After pickup the food is with the rider, so the order is
+not released; support answers and the delay report say `RIDER_OFFLINE`.
 
 ### Errors
 
@@ -125,7 +143,8 @@ A `: heartbeat` comment every 15 s keeps proxies from closing the stream; it clo
 
 Common codes: `VALIDATION_ERROR` / `IDEMPOTENCY_KEY_MISSING` 400, `UNAUTHORIZED` 401, `SIGNATURE_*` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
 `INVALID_TRANSITION` / `PAYMENT_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` / `AMOUNT_MISMATCH` / `ORDER_CANCELLED` / `OFFER_EXPIRED` / `RIDER_AT_CAPACITY` /
-`ALREADY_ASSIGNED` 409, `PAYLOAD_TOO_LARGE` 413, `RATE_LIMITED` 429.
+`ALREADY_ASSIGNED` / `RIDER_ASSIGNED` 409, `PAYLOAD_TOO_LARGE` 413, `UNSUPPORTED_MEDIA_TYPE` 415 (a webhook not sent as JSON), `RATE_LIMITED` 429.
+A role that may never make a move gets 403; a move that is impossible from the current status gets 409.
 
 ## Deploy (Render + Neon, all free tiers)
 

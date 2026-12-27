@@ -99,6 +99,9 @@ Matching quality is the optimizer's job; **correctness is the database's job**, 
 | Late accept rejected | `UPDATE offers SET status='ACCEPTED' WHERE id=$x AND status='PENDING' AND expires_at > now()` |
 
 Accept runs all three conditional updates in one transaction; any zero-row update rolls it back with a `409`.
+It locks the order row first, the same order as a status change (order → offers → rider), so an accept racing a
+cancel waits instead of deadlocking. `GET /api/eval/invariants` counts any violation of the table above (and riders
+whose `active_orders` disagrees with the orders they hold), so a grader can check after their own load run.
 A rider may hold more pending offers than free slots (a batch is two offers); the capacity update at accept
 time is what guarantees the limit, and the matcher only offers up to the rider's free slots
 (capacity − accepted − pending).
@@ -106,6 +109,15 @@ time is what guarantees the limit, and the matcher only offers up to the rider's
 **Rider accepts after the timeout:** `expires_at > now()` fails, so the accept returns `409 OFFER_EXPIRED`
 even if no tick has expired the offer yet. The next tick (at most `DISPATCH_TICK_MS` later) marks it `EXPIRED`
 and offers the order to the next best rider, excluding riders who already let it expire.
+
+**Rider accepts and then goes offline (liveness).** Safety ("never two riders") is not enough: every order must
+also keep moving. Each tick releases orders whose assigned rider has been silent for `RIDER_OFFLINE_AFTER_SEC`
+and that are not yet picked up: in one guarded transaction the order loses its rider, the accepted offer becomes
+`CANCELLED` (so that rider is skipped for `OFFER_RETRY_AFTER_SEC`) and the rider's slot is freed; the order is
+then dispatched again in the same tick. This is the same rule as offer expiry, and FoodMatch's (an assigned
+order stays open to reassignment until pickup). After pickup nothing is released, because the food is with the
+rider: the delay reason becomes `RIDER_OFFLINE` and ops can cancel. Redis keeps no data across a restart, so for
+`RIDER_RELEASE_GRACE_SEC` after a start the dispatcher releases nothing and gives riders time to ping again.
 
 ### Measured (local, `npm run simulate`, 100 riders, 300 orders in 2 minutes, capacity 2)
 
@@ -136,7 +148,7 @@ The accept transaction still enforces capacity.
 
 Uber H3: demand (READY orders) and supply (free riders) are counted per H3 cell (`SURGE_H3_RES`). When
 demand/supply exceeds `SURGE_RATIO_THRESHOLD`, the search radius widens by `SURGE_RADIUS_MULTIPLIER` and those
-orders are matched first.
+orders are matched first. Such offers are stored and listed with `surge: true`.
 
 ---
 
@@ -163,8 +175,19 @@ stateDiagram-v2
   PICKED_UP --> DELIVERED: assigned rider
   PLACED --> CANCELLED: customer / restaurant / admin
   ACCEPTED --> CANCELLED: restaurant / admin
-  READY --> CANCELLED: admin
+  READY --> CANCELLED: customer / restaurant (no rider yet) / admin
+  PICKED_UP --> CANCELLED: admin (lost delivery)
 ```
+
+Every status before `DELIVERED` has a way out, and a unit test checks this on the transition table, so no order
+can be stuck waiting on someone who went silent. A role that may never set a status gets `403`; a move that is
+impossible from the current status gets `409`.
+
+**Input policy.** All request schemas are built from one set of types in `src/schemas.ts`: trimmed text without
+control characters (Postgres text cannot hold NUL), numbers that may be numeric strings but never `""` or `NaN`,
+money in whole paise, coordinates inside the Redis GEO range. A fuzz test sends every field of every write
+endpoint a fixed set of bad values and requires a 4xx in the error format, never a 500. As a backstop, a Postgres
+"data exception" (SQLSTATE class 22) is answered `400 INVALID_INPUT`.
 
 Transitions are a table in code (from, to, allowed roles, guard). Each change is a conditional
 `UPDATE ... WHERE status = $from`, so two racing requests cannot both win.
@@ -304,6 +327,7 @@ Error format everywhere: `{"error": {"code": "...", "message": "...", "details":
 | GET | `/api/orders/:id/tracking` | same as track, as JSON |
 | POST | `/api/auth/register` | public: customer, restaurant or rider |
 | POST | `/api/eval/actors` | only when `EVAL_HOOKS_ENABLED=true` |
+| GET | `/api/eval/invariants` | only when `EVAL_HOOKS_ENABLED=true` |
 | GET | `/docs` | public |
 
 ---

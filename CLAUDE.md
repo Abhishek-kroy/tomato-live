@@ -8,7 +8,7 @@ Order dispatch and live rider tracking backend for India AI Open Round 2 (SWE Ba
 - Dispatch runs in a queue-driven worker, never in the HTTP request
 - Live tracking over SSE at `GET /api/orders/:id/track`
 - Gemini for `POST /api/support/ask`, with multi-key failover and a no-AI grounded fallback
-- Deployed on Railway (app + Postgres + Redis)
+- Deployed on Render (app + bundled Redis) with Neon Postgres, all free tiers
 
 ## How to run
 ```
