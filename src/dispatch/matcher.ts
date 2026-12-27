@@ -52,12 +52,13 @@ async function loadDispatchableOrders(): Promise<ReadyOrder[]> {
             COALESCE(array_agg(f.rider_id) FILTER (WHERE f.rider_id IS NOT NULL), '{}') AS tried
        FROM orders o
        LEFT JOIN offers f ON f.order_id = o.id AND f.status IN ('EXPIRED', 'CANCELLED')
+                         AND f.expires_at > now() - make_interval(secs => $2)
       WHERE o.status = 'READY' AND o.rider_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM offers p WHERE p.order_id = o.id AND p.status = 'PENDING')
       GROUP BY o.id
       ORDER BY o.ready_at
       LIMIT $1`,
-    [MAX_ORDERS_PER_TICK],
+    [MAX_ORDERS_PER_TICK, config.OFFER_RETRY_AFTER_SEC],
   );
   return r.rows.map((o) => ({
     id: o.id,

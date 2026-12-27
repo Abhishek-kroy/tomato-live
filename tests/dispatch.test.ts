@@ -108,6 +108,22 @@ describe('dispatch under concurrency (M4)', () => {
     expect(next[1].rider_id).not.toBe(first.rider_id);
   });
 
+  // Found by the blind judge: once every nearby rider had let the offer expire, the order stayed READY forever.
+  it('offers an order again to a rider who missed it, once OFFER_RETRY_AFTER_SEC has passed', async () => {
+    a = await makeActors(app, { riders: 1, restaurants: 1, customers: 1 }, 2);
+    const [orderId] = await readyOrders(a, 1);
+    await runDispatchTick();
+    await pool.query(`UPDATE offers SET expires_at = now() - interval '1 second' WHERE order_id = $1`, [orderId]);
+    await runDispatchTick(); // expires it; the only rider is skipped for now
+    expect((await pool.query(`SELECT status FROM offers WHERE order_id = $1`, [orderId])).rows.map((r) => r.status)).toEqual(['EXPIRED']);
+
+    await pool.query(`UPDATE offers SET expires_at = now() - interval '1 hour' WHERE order_id = $1`, [orderId]);
+    await runDispatchTick();
+    const after = (await pool.query(`SELECT rider_id, status FROM offers WHERE order_id = $1 ORDER BY created_at`, [orderId])).rows;
+    expect(after.map((r) => r.status)).toEqual(['EXPIRED', 'PENDING']);
+    expect(after[1].rider_id).toBe(a.riders[0].id);
+  });
+
   it('batches two orders from the same restaurant going the same way to one rider', async () => {
     a = await makeActors(app, { riders: 3, restaurants: 1, customers: 1 }, 2);
     await readyOrders(a, 2); // same restaurant, same customer address

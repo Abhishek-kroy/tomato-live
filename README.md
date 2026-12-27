@@ -20,7 +20,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | M3 Rider locations | Redis GEO + last-seen sorted set, no database write per ping; riders silent for 60 s go offline |
 | M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; database-enforced: never two riders per order, never over capacity |
 | M5 Live tracking | SSE stream with status, location and ETA events; ETA = physics estimate + learned correction |
-| M6 Payments | Stripe-style signed webhook; forged, stale and duplicate events rejected; orders can be accepted only once paid |
+| M6 Payments | Stripe-style signed webhook; forged, stale and duplicate events rejected; the amount must equal the order total and a cancelled order cannot be paid; orders can be accepted only once paid |
 | M7 AI support | Tool calling over real order data: Gemini first, Groq if Gemini fails, then a template built from the same data. Every AI answer must pass a grounding check (it called a tool and states the real status). Delay classifier for ops |
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
 | Bonus | Order batching, surge-aware radius (H3), Redis-backed rate limiting |
@@ -44,6 +44,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `JWT_SECRET` | Signs tokens (16+ characters) |
 | `WEBHOOK_SECRET` | Payment webhook secret (`whsec_aiopen_r2_test` for the graders' tests) |
 | `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` |
+| `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire is skipped for it for 120 s, then retried, so no order is stranded |
 | `GEMINI_API_KEYS`, `GEMINI_MODEL` | Gemini keys (comma-separated) and model, default `gemini-3.5-flash-lite` |
 | `GROQ_API_KEYS`, `GROQ_MODEL` | Groq keys and model, default `openai/gpt-oss-120b`. With no AI keys at all, the template answers |
 | `PROCESS_ROLE` | `all` (default), or `api` / `worker` to scale them separately |
@@ -51,7 +52,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 51 tests against real Postgres + Redis
+npm test                    # 66 tests against real Postgres + Redis
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
