@@ -30,7 +30,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | Feature | Status |
 |---|---|
 | M1 to M7 (auth, state machine, locations, dispatch, tracking, payments, AI support) | Done, working on the live link |
-| G1 dispatch race tests, G2 simulator | Done (159 tests in CI; live simulator run in `benchmarks/`) |
+| G1 dispatch race tests, G2 simulator | Done (162 tests in CI; live simulator run in `benchmarks/`) |
 | Bonus: batching, surge-aware radius, rate limiting | Done, working on the live link |
 | Not built | Refund events on cancelling a paid order; road-network ETAs (ETA is straight-line × 1.3 plus a learned correction); admin approval for new restaurant and rider accounts; H3-partitioned matching is coded but off by default |
 
@@ -45,7 +45,7 @@ curl -X POST https://tomato-live-d06d.onrender.com/api/eval/actors \
 ```
 
 It returns `{"riders":[{"id","token","capacity"}],"restaurants":[{"id","token"}],"customers":[{"id","token"}]}`; send a
-token as `Authorization: Bearer <token>`. Single accounts: `POST /api/auth/register` with
+token as `Authorization: Bearer <token>`. Single accounts (a self-registered rider may carry at most `MAX_SELF_REGISTER_CAPACITY` = 2): `POST /api/auth/register` with
 `{"role": "customer" | "restaurant" | "rider", "name": "..."}`. Admins are never created from public calls: the same hook
 creates them (`"admins": 1`) only with the `X-Eval-Admin-Secret` header, whose value is set on the server and not in
 this repo (available to evaluators on request). The payment webhook secret for tests is `whsec_aiopen_r2_test`.
@@ -73,7 +73,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `EVAL_ADMIN_SECRET` | Optional. The hook also creates admins, but only for a caller sending this value in `X-Eval-Admin-Secret`; unset, it never does (an admin can read and cancel every order) |
 | `MAX_DELIVERY_KM` | Furthest a delivery may be from its restaurant (25 km); a further one gets 400 |
 | `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire is skipped for it for 120 s, then retried, so no order is stranded; a rider released from an order (offline, or no pickup in time) is never offered that order again |
-| `UNASSIGNED_CANCEL_AFTER_SEC`, `UNPAID_CANCEL_AFTER_SEC`, `STUCK_ACCEPTED_CANCEL_AFTER_SEC`, `LOST_DELIVERY_CANCEL_AFTER_SEC` | Cancel a READY order no rider took (30 min), an unpaid order (1 h), an accepted order never made READY (2 h), or a picked-up order whose rider has been offline since and is not delivered 2 h after pickup (a lost delivery); 0 turns a rule off |
+| `UNASSIGNED_CANCEL_AFTER_SEC`, `UNPAID_CANCEL_AFTER_SEC`, `STUCK_ACCEPTED_CANCEL_AFTER_SEC`, `LOST_DELIVERY_CANCEL_AFTER_SEC` | Cancel a READY order no rider took (30 min), an unpaid order (1 h), a paid order the restaurant never accepted or an accepted order never made READY (2 h), or a picked-up order whose rider has been offline since and is not delivered 2 h after pickup (a lost delivery); 0 turns a rule off |
 | `SUPPORT_RATE_LIMIT_MAX` | Per-user limit per window on `POST /api/support/ask` (20/min), on top of the general 600/min, since each question may cost an LLM call |
 | `RIDER_PICKUP_TIMEOUT_SEC` | An accepted order not picked up within this time (20 min) is released back to dispatch; 0 turns it off |
 | `RIDER_OFFLINE_AFTER_SEC`, `RIDER_RELEASE_GRACE_SEC` | Silent this long means offline (60 s), which also releases an accepted order before pickup; after a restart (Redis starts empty) releases wait 60 s so riders can ping again |
@@ -85,7 +85,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 159 tests against real Postgres + Redis (also run by GitHub Actions on every push)
+npm test                    # 162 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -146,7 +146,7 @@ also works. The stream sends:
 | `snapshot` | on connect: `status`, `rider_id`, `rider_location`, `eta` |
 | `status` | every status change, including rider assignment |
 | `location` | each rider ping: `lat`, `lng` |
-| `eta` | after each ping, each status change and each rider assignment or release: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`) |
+| `eta` | after each ping, each status change and each rider assignment or release: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`); when the rider carrying the order goes offline, an `eta` with `eta_seconds: null` and `leg: "rider_offline"` |
 
 A `: heartbeat` comment every 15 s keeps proxies from closing the stream; it closes after `DELIVERED` or `CANCELLED`.
 
@@ -181,7 +181,7 @@ and so is a lost delivery: picked up, rider offline, and not delivered `LOST_DEL
 { "error": { "code": "INVALID_TRANSITION", "message": "Cannot move an order from PLACED to DELIVERED", "details": { "from": "PLACED", "to": "DELIVERED" } } }
 ```
 
-Common codes: `VALIDATION_ERROR` / `IDEMPOTENCY_KEY_MISSING` 400, `UNAUTHORIZED` 401, `SIGNATURE_*` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
+Common codes: `VALIDATION_ERROR` / `INVALID_JSON` / `IDEMPOTENCY_KEY_MISSING` 400, `UNAUTHORIZED` 401, `SIGNATURE_*` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
 `INVALID_TRANSITION` / `PAYMENT_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` / `AMOUNT_MISMATCH` / `ORDER_CANCELLED` / `OFFER_EXPIRED` / `RIDER_AT_CAPACITY` /
 `ALREADY_ASSIGNED` / `RIDER_ASSIGNED` 409, `PAYLOAD_TOO_LARGE` 413, `UNSUPPORTED_MEDIA_TYPE` 415 (a body not sent as JSON), `RATE_LIMITED` 429.
 Checked in this order: a role that may never set that status gets 403 (a restaurant setting DELIVERED); a move no
