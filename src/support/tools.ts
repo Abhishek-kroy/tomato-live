@@ -37,6 +37,18 @@ async function visibleOrder(actor: Actor, id: unknown): Promise<OrderRow | null>
   return o && canView(actor, o) ? o : null;
 }
 
+/** Plain words for each status. Given to the model with the status, and used by the template answer. */
+export const STATUS_WORDS: Record<string, string> = {
+  PLACED: 'placed and waiting for the restaurant',
+  ACCEPTED: 'being prepared by the restaurant',
+  READY: 'ready at the restaurant',
+  PICKED_UP: 'picked up and on its way to you',
+  DELIVERED: 'delivered',
+  CANCELLED: 'cancelled',
+};
+
+const minutesSince = (d: Date | null) => (d ? Math.round((Date.now() - d.getTime()) / 60000) : null);
+
 export async function delayFor(o: OrderRow): Promise<Delay> {
   const prep = await pool.query<{ prep_time_sec: number }>('SELECT prep_time_sec FROM restaurants WHERE id = $1', [o.restaurant_id]);
   return classifyDelay({
@@ -64,7 +76,18 @@ export async function runTool(actor: Actor, name: string, args: Record<string, u
 
   if (name === 'get_order_status') {
     const s = await snapshot(o);
-    return { order_id: o.id, status: o.status, paid: o.paid, rider_id: o.rider_id, eta: s.eta, created_at: o.created_at, ready_at: o.ready_at, picked_up_at: o.picked_up_at, delivered_at: o.delivered_at };
+    // Durations in minutes, not UTC timestamps: a model shown "05:03Z" tells an Indian customer the wrong clock time.
+    return {
+      order_id: o.id,
+      status: o.status,
+      status_meaning: STATUS_WORDS[o.status],
+      paid: o.paid,
+      rider_assigned: !!o.rider_id,
+      eta_minutes: s.eta && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' ? Math.max(1, Math.round(s.eta.eta_seconds / 60)) : null,
+      eta_leg: s.eta?.leg ?? null,
+      minutes_since_placed: minutesSince(o.created_at),
+      minutes_since_picked_up: minutesSince(o.picked_up_at),
+    };
   }
   if (name === 'get_rider_location') {
     if (!o.rider_id) return { rider_assigned: false };
@@ -77,6 +100,6 @@ export async function runTool(actor: Actor, name: string, args: Record<string, u
       km_to_customer: Number(haversineKm(at, { lat: o.dropoff_lat, lng: o.dropoff_lng }).toFixed(2)),
     };
   }
-  if (name === 'get_delay_reason') return { order_id: o.id, status: o.status, ...(await delayFor(o)) };
+  if (name === 'get_delay_reason') return { order_id: o.id, status: o.status, status_meaning: STATUS_WORDS[o.status], ...(await delayFor(o)) };
   return { error: 'UNKNOWN_TOOL' };
 }

@@ -20,11 +20,13 @@ export type GroundingResult = { ok: true } | { ok: false; reason: string };
  *  1. the model called at least one tool (it read real data);
  *  2. the answer names the real status;
  *  3. it does not claim a terminal status (delivered / cancelled) the order is not in:
- *     those are the claims that would hurt a customer most if wrong.
+ *     those are the claims that would hurt a customer most if wrong;
+ *  4. no clock times: tools give minutes, and a clock time would be in the server's time zone, not the customer's.
  */
 export function checkGrounding(answer: string, status: Status, toolCalls: string[]): GroundingResult {
   if (!toolCalls.length) return { ok: false, reason: 'no tool call' };
   if (!CLAIMS[status].test(answer)) return { ok: false, reason: `does not state the real status ${status}` };
+  if (/\b\d{1,2}:\d{2}\b/.test(answer)) return { ok: false, reason: 'gives a clock time' };
   // "not delivered yet", "will be delivered", "once it is delivered" are not claims: drop those clauses first.
   const claims = answer.replace(/\b(not|n't|never|yet to|will|once|until|before|after|when|soon)\b[^.,;!?]*/gi, '');
   for (const terminal of ['DELIVERED', 'CANCELLED'] as const) {

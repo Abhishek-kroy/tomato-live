@@ -10,7 +10,7 @@ import { askGemini } from './gemini.js';
 import { askGroq } from './groq.js';
 import { checkGrounding } from './grounding.js';
 import type { AiAnswer } from './llm.js';
-import { delayFor, runTool } from './tools.js';
+import { delayFor, runTool, STATUS_WORDS } from './tools.js';
 import { moduleLogger } from '../logger.js';
 
 const log = moduleLogger('support');
@@ -23,15 +23,6 @@ export function detectIntent(q: string): Intent {
   if (/(where|track|status|eta|when|how long|arriv|reach)/.test(s)) return 'where';
   return 'other';
 }
-
-const STATUS_WORDS: Record<string, string> = {
-  PLACED: 'placed and waiting for the restaurant',
-  ACCEPTED: 'being prepared by the restaurant',
-  READY: 'ready at the restaurant',
-  PICKED_UP: 'picked up and on its way to you',
-  DELIVERED: 'delivered',
-  CANCELLED: 'cancelled',
-};
 
 async function resolveOrder(actor: Actor, orderId?: string): Promise<OrderRow> {
   if (orderId) {

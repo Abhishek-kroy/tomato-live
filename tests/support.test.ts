@@ -74,6 +74,7 @@ describe('grounding check on AI answers', () => {
     ['Your order was cancelled.', 'ACCEPTED', false],
     ['Your order is on its way.', 'ACCEPTED', false], // wrong status
     ['Sorry, I could not find that.', 'READY', false], // does not state the real status
+    ['Your order is placed; estimated delivery 05:03 AM.', 'PLACED', false], // clock time (UTC on the server)
   ] as const)('%s (real %s) -> %s', (answer, status, ok) => {
     expect(checkGrounding(answer, status, tools).ok).toBe(ok);
   });
