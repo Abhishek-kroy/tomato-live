@@ -20,7 +20,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | M3 Rider locations | Redis GEO + last-seen sorted set, no database write per ping; riders silent for 60 s go offline (found and removed in one atomic Lua script); latitudes limited to ±85.05° (the Redis GEO limit) |
 | M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; an order whose rider goes offline before pickup goes back to dispatch; database-enforced: never two riders per order, never over capacity; `GET /api/eval/invariants` counts any violation |
 | M5 Live tracking | SSE stream with status, location and ETA events (subscribes before the snapshot, so no event is lost); ETA = rider-assignment stage + physics estimate + learned correction |
-| M6 Payments | Stripe-style signed webhook (valid if any `v1` matches); forged and stale events rejected, a duplicate event is processed once (`200`, `duplicate: true`, as Stripe recommends); the amount must equal the order total in whole paise and a cancelled order cannot be paid; orders can be accepted only once paid |
+| M6 Payments | Stripe-style signed webhook (valid if any `v1` matches); forged and stale events rejected, a duplicate event is processed once (`200`, `duplicate: true`, as Stripe recommends); the amount must equal the order total in whole paise (the total is the item sum unless given; a given total may not be below the item sum, so it can include fees) and a cancelled order cannot be paid; orders can be accepted only once paid |
 | M7 AI support | Tool calling over real order data: Gemini first, Groq if Gemini fails, then a template built from the same data. Every AI answer must pass a grounding check (it called a tool and states the real status). Delay classifier for ops |
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
 | Bonus | Order batching, including sequential batching (a new order joins a rider's unpicked one from the same place, same direction), surge-aware radius (H3; such offers carry `surge: true`), Redis-backed rate limiting keyed by verified user (else IP) |
@@ -46,7 +46,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` (riders, restaurants, customers) and `GET /api/eval/invariants` |
 | `EVAL_MAX_ACTORS` | Most actors of each kind one hook call may create (1000) |
 | `EVAL_ADMIN_SECRET` | Optional. The hook also creates admins, but only for a caller sending this value in `X-Eval-Admin-Secret`; unset, it never does (an admin can read and cancel every order) |
-| `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire (or was released from it) is skipped for it for 120 s, then retried, so no order is stranded |
+| `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire is skipped for it for 120 s, then retried, so no order is stranded; a rider released from an order (offline, or no pickup in time) is never offered that order again |
 | `UNASSIGNED_CANCEL_AFTER_SEC`, `UNPAID_CANCEL_AFTER_SEC` | Cancel a READY order no rider took (30 min) or an unpaid order (1 h); 0 turns a rule off |
 | `SUPPORT_RATE_LIMIT_MAX` | Per-user limit per window on `POST /api/support/ask` (20/min), on top of the general 600/min, since each question may cost an LLM call |
 | `RIDER_PICKUP_TIMEOUT_SEC` | An accepted order not picked up within this time (20 min) is released back to dispatch; 0 turns it off |
@@ -59,7 +59,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 149 tests against real Postgres + Redis (also run by GitHub Actions on every push)
+npm test                    # 154 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -139,7 +139,10 @@ A rider who goes silent for `RIDER_OFFLINE_AFTER_SEC` after accepting, before pi
 back to dispatch and that rider is not offered it again. After pickup the food is with the rider, so the order is
 not released; support answers and the delay report say `RIDER_OFFLINE`. A rider who keeps pinging but has not
 picked up within `RIDER_PICKUP_TIMEOUT_SEC` (20 min) of accepting is released the same way, so no rider account
-can hold orders for ever.
+can hold orders for ever; a released rider is never offered that order again.
+
+Once an order is delivered or cancelled, its tracking no longer shows the rider's location. A picked-up order whose
+rider cannot be seen has no ETA (`eta: null`), and support answers say we lost contact with the rider.
 
 Service-level timeouts close what nobody can complete: a READY order no rider takes within
 `UNASSIGNED_CANCEL_AFTER_SEC` (30 min) and an order not paid within `UNPAID_CANCEL_AFTER_SEC` (1 h) are cancelled.
