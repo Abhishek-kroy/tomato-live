@@ -20,9 +20,12 @@ const evalBody = z.object({
   rider_capacity: z.coerce.number().int().positive().max(10).optional(),
 });
 
+// The column is a Postgres integer; a day is far above any real kitchen and keeps a huge value from becoming a 500.
+const MAX_PREP_TIME_SEC = 86400;
+
 const registerBody = z.discriminatedUnion('role', [
   z.object({ role: z.literal('customer'), name: z.string().min(1).max(100), address: pointSchema.optional() }),
-  z.object({ role: z.literal('restaurant'), name: z.string().min(1).max(100), location: pointSchema, prep_time_sec: z.coerce.number().int().min(0).optional() }),
+  z.object({ role: z.literal('restaurant'), name: z.string().min(1).max(100), location: pointSchema, prep_time_sec: z.coerce.number().int().min(0).max(MAX_PREP_TIME_SEC).optional() }),
   z.object({ role: z.literal('rider'), name: z.string().min(1).max(100), capacity: z.coerce.number().int().positive().max(10).optional() }),
 ]);
 

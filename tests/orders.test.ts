@@ -153,6 +153,13 @@ describe('payment webhook (M6)', () => {
     expect((await pay(app, order.id, 240, `evt_full_${order.id}`)).json().paid).toBe(true); // the full payment still works
   });
 
+  it.each([240.0000001, 239.999])('rejects an amount of %s (not whole paise) for a 240 order', async (amount) => {
+    const order = (await placeOrder(app, a)).json();
+    const res = await pay(app, order.id, amount, `evt_paise_${amount}_${order.id}`);
+    expect(res.statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: `/api/orders/${order.id}`, headers: auth(a.customers[0].token) })).json().paid).toBe(false);
+  });
+
   it('does not mark a cancelled order paid', async () => {
     const order = (await placeOrder(app, a)).json();
     await setStatus(app, a.customers[0].token, order.id, 'CANCELLED');
@@ -178,9 +185,23 @@ describe('order input limits (black-box findings)', () => {
     ['huge price', { items: [{ name: 'x', quantity: 1, price: 1e308 }] }],
     ['huge total', { items: [], total: 1e308 }],
     ['name too long', { items: [{ name: 'x'.repeat(201), quantity: 1, price: 1 }] }],
+    ['items adding up past the total limit', { items: [{ name: 'x', quantity: 1000, price: 100000 }] }],
   ])('returns 400, not 500, for %s', async (_case, payload) => {
     const res = await create(payload);
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('other input limits (black-box findings, round 2)', () => {
+  it('returns 400, not 500, for a huge prep_time_sec', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { role: 'restaurant', name: 'slow', location: { lat: 12.97, lng: 77.59 }, prep_time_sec: 9007199254740991 } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('answers a too-large body with the shared error format and its own code', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/register', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ role: 'customer', name: 'x'.repeat(2_000_000) }) });
+    expect(res.statusCode).toBe(413);
+    expect(res.json().error.code).toBe('PAYLOAD_TOO_LARGE');
   });
 });

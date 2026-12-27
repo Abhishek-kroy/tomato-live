@@ -27,6 +27,9 @@ function normaliseOrderBody(raw: unknown) {
   };
 }
 
+const MAX_TOTAL = 10000000;
+const itemsSum = (items: { price: number; quantity: number }[]) => items.reduce((s, i) => s + i.price * i.quantity, 0);
+
 const createBody = z.preprocess(
   normaliseOrderBody,
   z
@@ -43,12 +46,14 @@ const createBody = z.preprocess(
           }),
         )
         .max(100),
-      total: z.coerce.number().nonnegative().max(10000000).optional(),
+      total: z.coerce.number().nonnegative().max(MAX_TOTAL).optional(),
       dropoff: pointSchema.optional(),
     })
     .refine((b) => b.items.length > 0 || b.total !== undefined, { message: 'Provide items or a total' })
+    // Without a total the items become the total, so they must fit the same limit.
+    .refine((b) => itemsSum(b.items) <= MAX_TOTAL, { message: `items add up to more than ${MAX_TOTAL}`, path: ['items'] })
     // The customer may add a fee on top, but cannot pay less than the items cost.
-    .refine((b) => b.total === undefined || b.total + 0.005 >= b.items.reduce((s, i) => s + i.price * i.quantity, 0), {
+    .refine((b) => b.total === undefined || b.total + 0.005 >= itemsSum(b.items), {
       message: 'total is less than the sum of the items',
       path: ['total'],
     }),
