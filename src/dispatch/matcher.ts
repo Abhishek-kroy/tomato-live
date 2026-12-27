@@ -131,7 +131,14 @@ async function addToOpenBatches(orders: ReadyOrder[]): Promise<{ attached: Set<s
       const km = haversineKm(held[0].pickup, order.pickup);
       if (!best || km < best.km) best = { riderId, km };
     }
-    if (!best) continue;
+    if (!best) {
+      // TEMP diagnostic: why an order next to a rider's open leg was not added.
+      for (const [riderId, held] of legs) {
+        if (haversineKm(held[0].pickup, order.pickup) > config.BATCH_MAX_PICKUP_KM) continue;
+        log.info({ order_id: order.id, rider_id: riderId, online: online.has(riderId), seen: seen[riderIds.indexOf(riderId)], cutoff, tried: order.triedRiders.has(riderId), held: held.length, free: slots.get(riderId)?.freeSlots ?? null, share: held.map((l) => canShareTrip(l, order)), leg_ready: held.map((l) => String(l.readyAt)), order_ready: String(order.readyAt), leg_pickup: held[0].pickup, order_pickup: order.pickup, leg_dropoff: held[0].dropoff, order_dropoff: order.dropoff }, 'TEMP batch check');
+      }
+      continue;
+    }
 
     const held = legs.get(best.riderId)!;
     const batchId = held[0].batchId ?? randomUUID();
