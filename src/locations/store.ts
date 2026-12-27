@@ -45,7 +45,12 @@ export async function nearbyRiders(p: Point, radiusKm: number, count?: number): 
   const rows = (await redis.geosearch(
     GEO_KEY, 'FROMLONLAT', p.lng, p.lat, 'BYRADIUS', radiusKm, 'km', 'ASC', ...limit, 'WITHDIST', 'WITHCOORD',
   )) as Array<[string, string, [string, string]]>;
-  return rows.map(([riderId, dist, [lng, lat]]) => ({
+  if (!rows.length) return [];
+  // The sweep runs every few seconds; until it does, a rider silent past the offline limit is still in the GEO set.
+  // Leave such riders out here too, so dispatch and ETAs never count a rider who has just gone offline.
+  const seen = await redis.zmscore(SEEN_KEY, ...rows.map((r) => r[0]));
+  const cutoff = Date.now() - config.RIDER_OFFLINE_AFTER_SEC * 1000;
+  return rows.filter((_, i) => seen[i] !== null && Number(seen[i]) >= cutoff).map(([riderId, dist, [lng, lat]]) => ({
     riderId,
     distanceKm: Number(dist),
     location: { lat: Number(lat), lng: Number(lng) },
