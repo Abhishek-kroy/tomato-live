@@ -349,6 +349,37 @@ Error format everywhere: `{"error": {"code": "...", "message": "...", "details":
 | GET | `/api/eval/invariants` | only when `EVAL_HOOKS_ENABLED=true` |
 | GET | `/docs` | public |
 
+## 11. Data model (Postgres)
+
+| Table | Key columns | Why it exists |
+|---|---|---|
+| `users` | `id`, `role` (customer / restaurant / rider / admin), `name`, `lat`, `lng` | One identity per actor; the JWT carries `id` and `role` |
+| `restaurants` | `id` → users, `lat`, `lng`, `prep_time_sec` | Pickup point and expected prep time (ETA, RESTAURANT_SLOW) |
+| `riders` | `id` → users, `capacity`, `active_orders` with `CHECK (active_orders <= capacity)` | The capacity rule, enforced by the database |
+| `orders` | `status` (CHECK of 6 values), `rider_id`, `items` (jsonb), `total` numeric(12,2), `paid`, pickup and drop-off points, one timestamp per stage | The state machine; every change is `UPDATE ... WHERE status = $from` |
+| `offers` | `order_id`, `rider_id`, `batch_id`, `status` (PENDING / ACCEPTED / EXPIRED / CANCELLED), `expires_at`, `surge` | Partial unique indexes: at most one PENDING and one ACCEPTED offer per order |
+| `idempotency_keys` | `(customer_id, key)`, `request_hash`, `order_id` | Same key and body returns the same order; another body gets 409 |
+| `payment_events` | `id` (the provider's event id, primary key), `order_id`, `amount` | Webhook inbox: an event is processed once |
+| `order_events` | `order_id`, `type`, `from_status`, `to_status`, `actor_role`, `data` | Audit trail of every change; read by the AI tools |
+| `outbox` | `topic`, `payload`, `sent_at` | Written in the same transaction as the change; the relay moves it to the queue |
+
+Redis holds only data that can be rebuilt: `riders:geo` (GEO set), `riders:lastseen` (sorted set), each rider's
+order set, the BullMQ queue, pub/sub channels, rate-limit counters and the ETA correction per H3 cell.
+
+## 12. Trade-offs
+
+| Choice | Gained | Given up |
+|---|---|---|
+| One deployable (API + workers), split by `PROCESS_ROLE` | Simple to run and explain on free hosting | Workers and API share one 0.1-CPU box live |
+| Correctness in Postgres (guarded updates, unique indexes, CHECK) instead of distributed locks | No double assignment even with many workers or a bug in the matcher | Every accept is a short transaction with row locks |
+| One matcher at a time (worker concurrency 1) | Batched optimal matching; no two matchers fighting over riders | Throughput of one worker; H3 partitioning is ready for when one is not enough |
+| Redis inside the container, no persistence | Free; locations are re-sent every 5 s anyway | A restart loses locations for one ping interval, so releases wait out a grace period |
+| SSE instead of WebSocket | Plain HTTP, auto-reconnect, one direction is all tracking needs | Token goes in `?token=` for browsers (EventSource cannot set headers) |
+| Straight-line ETA × 1.3 plus a learned correction per area | No map service needed | Wrong where roads bend a lot, until the correction learns |
+| Sequential batching never holds an order back | First order always goes out at once | A second order may go to another rider if the first rider is full |
+| AI answers checked by rules in code | A wrong status or invented claim never reaches the customer | Rule-based check can reject a good answer; the template answer is used then |
+| Open registration and test hooks | Graders can create actors in one call | Anyone can create restaurant and rider accounts on this deployment |
+
 ---
 
 ## Sources

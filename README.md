@@ -25,6 +25,31 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
 | Bonus | Order batching, including sequential batching (a new order joins a rider's unpicked one from the same place, same direction), surge-aware radius (H3; such offers carry `surge: true`), Redis-backed rate limiting keyed by verified user (else IP) |
 
+## Feature status
+
+| Feature | Status |
+|---|---|
+| M1 to M7 (auth, state machine, locations, dispatch, tracking, payments, AI support) | Done, working on the live link |
+| G1 dispatch race tests, G2 simulator | Done (159 tests in CI; live simulator run in `benchmarks/`) |
+| Bonus: batching, surge-aware radius, rate limiting | Done, working on the live link |
+| Not built | Refund events on cancelling a paid order; road-network ETAs (ETA is straight-line × 1.3 plus a learned correction); admin approval for new restaurant and rider accounts; H3-partitioned matching is coded but off by default |
+
+## Test logins
+
+There are no passwords: every caller uses a JWT. On the live link, get ready-made test accounts with tokens in one call:
+
+```bash
+curl -X POST https://tomato-live-d06d.onrender.com/api/eval/actors \
+  -H 'content-type: application/json' \
+  -d '{"riders": 2, "restaurants": 1, "customers": 1, "near": {"lat": 12.97, "lng": 77.59}, "rider_capacity": 2}'
+```
+
+It returns `{"riders":[{"id","token","capacity"}],"restaurants":[{"id","token"}],"customers":[{"id","token"}]}`; send a
+token as `Authorization: Bearer <token>`. Single accounts: `POST /api/auth/register` with
+`{"role": "customer" | "restaurant" | "rider", "name": "..."}`. Admins are never created from public calls: the same hook
+creates them (`"admins": 1`) only with the `X-Eval-Admin-Secret` header, whose value is set on the server and not in
+this repo (available to evaluators on request). The payment webhook secret for tests is `whsec_aiopen_r2_test`.
+
 ## Run locally
 
 Needs Node.js 22+, Postgres 14+ and Redis 6.2+.
@@ -163,6 +188,19 @@ Checked in this order: a role that may never set that status gets 403 (a restaur
 role may make from the current status gets 409 `INVALID_TRANSITION` (PLACED → DELIVERED); a move other roles may
 make from this status but yours may not gets 403 (a customer cancelling an ACCEPTED order, which only the
 restaurant or an admin may cancel; see the cancellation table).
+
+## AI usage log
+
+- **Building:** I wrote this with Claude Code (Anthropic) as a pair programmer: I set the design and the rules
+  (industry and research sources are in ARCHITECTURE.md), it drafted code and tests, and I reviewed each change
+  before committing it in small steps.
+- **Reviewing:** I ran two independent AI agents over 8 rounds against the public repo and the live link: a "blind
+  judge" scoring against the brief, and a "black-box breaker" attacking the API with only its contract (concurrency
+  histories, fuzzing, timing, prompt injection). Each real finding became a test first, then a fix. Examples: NUL bytes
+  giving 500s, an order stuck when its rider went silent, a rider able to hold orders for ever, a rider location shown
+  after delivery, an invented "lost rider" in an AI answer.
+- **In the product:** Gemini (then Groq) answers `POST /api/support/ask` through tool calls over real order data; a
+  grounding check in code rejects any answer that does not match the data, and a template answer is used instead.
 
 ## Deploy (Render + Neon, all free tiers)
 
