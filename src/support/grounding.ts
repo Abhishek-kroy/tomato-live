@@ -25,7 +25,9 @@ export type GroundingResult = { ok: true } | { ok: false; reason: string };
  */
 export function checkGrounding(answer: string, status: Status, toolCalls: string[]): GroundingResult {
   if (!toolCalls.length) return { ok: false, reason: 'no tool call' };
-  if (!CLAIMS[status].test(answer)) return { ok: false, reason: `does not state the real status ${status}` };
+  // "not ready yet" does not state READY: drop negated clauses before looking for the real status.
+  const stated = answer.replace(/(\b(not|never)\b|n['’]t\b)[^.,;!?]*/gi, '');
+  if (!CLAIMS[status].test(stated)) return { ok: false, reason: `does not state the real status ${status}` };
   if (/\b\d{1,2}:\d{2}\b/.test(answer)) return { ok: false, reason: 'gives a clock time' };
   // "not delivered yet", "will be delivered", "won't be delivered" are not claims: drop those clauses first.
   // n't has no word boundary before it ("won't", "isn’t"), and models also use the curly apostrophe.

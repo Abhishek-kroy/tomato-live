@@ -86,6 +86,8 @@ describe('grounding check on AI answers', () => {
     ["I'm sorry, but your order has been cancelled so it won't be delivered.", 'CANCELLED', true], // real Gemini answer
     ['Your order was cancelled, so it isn’t being prepared or delivered.', 'CANCELLED', true], // real Groq answer, curly apostrophe
     ['Your order is placed; estimated delivery 05:03 AM.', 'PLACED', false], // clock time (UTC on the server)
+    ['Your order is not ready yet.', 'READY', false], // a negated status is not the status
+    ['It is not picked up yet, but it is ready at the restaurant.', 'READY', true],
   ] as const)('%s (real %s) -> %s', (answer, status, ok) => {
     expect(checkGrounding(answer, status, tools).ok).toBe(ok);
   });
