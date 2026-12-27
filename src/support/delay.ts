@@ -3,7 +3,7 @@ import { config } from '../config.js';
 import { haversineKm, type Point } from '../geo.js';
 import { travelSec } from '../tracking/eta.js';
 
-export const DELAY_REASONS = ['ON_TIME', 'PAYMENT_PENDING', 'RESTAURANT_SLOW', 'NO_RIDER_AVAILABLE', 'RIDER_OFFLINE', 'RIDER_FAR', 'IN_TRANSIT_SLOW'] as const;
+export const DELAY_REASONS = ['ON_TIME', 'CLOSED', 'PAYMENT_PENDING', 'RESTAURANT_SLOW', 'NO_RIDER_AVAILABLE', 'RIDER_OFFLINE', 'RIDER_FAR', 'IN_TRANSIT_SLOW'] as const;
 export type DelayReason = (typeof DELAY_REASONS)[number];
 
 export type DelayInput = {
@@ -32,7 +32,7 @@ export function classifyDelay(o: DelayInput, now = Date.now(), audience: Audienc
   const since = (d: Date | null) => (d ? Math.round((now - d.getTime()) / 1000) : 0);
 
   if (o.status === 'DELIVERED' || o.status === 'CANCELLED') {
-    return { reason: 'ON_TIME', waiting_sec: 0, explanation: `The order is ${o.status.toLowerCase()}.` };
+    return { reason: 'CLOSED', waiting_sec: 0, explanation: `The order is ${o.status.toLowerCase()}.` };
   }
   if (o.status === 'PLACED' && !o.paid && (audience === 'customer' || since(o.created_at) > config.DELAY_PAYMENT_PENDING_SEC)) {
     return { reason: 'PAYMENT_PENDING', waiting_sec: since(o.created_at), explanation: 'Payment has not been confirmed yet, so the restaurant cannot accept the order.' };

@@ -52,6 +52,7 @@ describe('delay classifier', () => {
     [{ ...base, status: 'PICKED_UP', rider_id: 'r', created_at: ago(100), picked_up_at: ago(60), riderAt: null }, 'RIDER_OFFLINE'],
     [{ ...base, status: 'PLACED', paid: false, created_at: ago(5) }, 'PAYMENT_PENDING'], // the customer is told at once
     [{ ...base, status: 'READY', created_at: ago(100), ready_at: ago(10) }, 'ON_TIME'],
+    [{ ...base, status: 'CANCELLED', created_at: ago(100) }, 'CLOSED'],
   ])('classifies %#', (input, reason) => {
     expect(classifyDelay(input as never).reason).toBe(reason);
   });
