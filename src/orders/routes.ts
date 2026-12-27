@@ -31,11 +31,26 @@ const createBody = z.preprocess(
   z
     .object({
       restaurant_id: z.uuid(),
-      items: z.array(z.object({ name: z.coerce.string().min(1), quantity: z.coerce.number().int().positive(), price: z.coerce.number().nonnegative() })),
-      total: z.coerce.number().nonnegative().optional(),
+      // Limits keep every value inside the numeric(12,2) total column and text Postgres can store
+      // (Postgres rejects NUL characters and half of a UTF-16 surrogate pair).
+      items: z
+        .array(
+          z.object({
+            name: z.coerce.string().min(1).max(200).refine((s) => !/\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s), 'Invalid characters in name'),
+            quantity: z.coerce.number().int().positive().max(1000),
+            price: z.coerce.number().nonnegative().max(100000),
+          }),
+        )
+        .max(100),
+      total: z.coerce.number().nonnegative().max(10000000).optional(),
       dropoff: pointSchema.optional(),
     })
-    .refine((b) => b.items.length > 0 || b.total !== undefined, { message: 'Provide items or a total' }),
+    .refine((b) => b.items.length > 0 || b.total !== undefined, { message: 'Provide items or a total' })
+    // The customer may add a fee on top, but cannot pay less than the items cost.
+    .refine((b) => b.total === undefined || b.total + 0.005 >= b.items.reduce((s, i) => s + i.price * i.quantity, 0), {
+      message: 'total is less than the sum of the items',
+      path: ['total'],
+    }),
 );
 
 const statusBody = z.preprocess(
