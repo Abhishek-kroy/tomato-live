@@ -119,6 +119,9 @@ order stays open to reassignment until pickup). After pickup nothing is released
 rider: the delay reason becomes `RIDER_OFFLINE` and ops can cancel. Redis keeps no data across a restart, so for
 `RIDER_RELEASE_GRACE_SEC` after a start the dispatcher releases nothing and gives riders time to ping again.
 
+**Pickup timeout.** A rider who stays online but has not picked up within `RIDER_PICKUP_TIMEOUT_SEC` (20 min)
+of accepting is released the same way, so one rider account cannot hold orders for ever.
+
 **Service-level timeouts.** The same tick cancels a READY order that no rider has taken within
 `UNASSIGNED_CANCEL_AFTER_SEC` (30 min) and a PLACED order not paid within `UNPAID_CANCEL_AFTER_SEC` (1 h, like a
 payment session expiring). Picked-up orders are never auto-cancelled: the food is with a rider, so ops decide.

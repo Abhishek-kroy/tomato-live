@@ -15,7 +15,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 
 | Requirement | How |
 |---|---|
-| M1 Auth and roles | JWT with `customer` / `restaurant` / `rider` / `admin`; one input policy for every field (`src/schemas.ts`: no control characters, no empty-string numbers, whole-paise money), fuzz-tested so no bad value is a 500; one error format `{"error": {"code", "message", "details"}}` |
+| M1 Auth and roles | JWT with `customer` / `restaurant` / `rider` / `admin`; one input policy for every field (`src/schemas.ts`: no control or bidi characters, no empty-string numbers, money in rupees with at most 2 decimals, i.e. whole paise), fuzz-tested so no bad value is a 500; one error format `{"error": {"code", "message", "details"}}`, where `details` is present only when there is more to say (validation paths, transition from/to) |
 | M2 State machine | `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` plus cancellation rules that leave no order stuck (see [Cancellation](#cancellation)); each change is a guarded SQL update; `Idempotency-Key` required on order creation (400 `IDEMPOTENCY_KEY_MISSING` without it), keys expire after `IDEMPOTENCY_TTL_HOURS` |
 | M3 Rider locations | Redis GEO + last-seen sorted set, no database write per ping; riders silent for 60 s go offline (found and removed in one atomic Lua script); latitudes limited to ±85.05° (the Redis GEO limit) |
 | M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; an order whose rider goes offline before pickup goes back to dispatch; database-enforced: never two riders per order, never over capacity; `GET /api/eval/invariants` counts any violation |
@@ -49,6 +49,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire (or was released from it) is skipped for it for 120 s, then retried, so no order is stranded |
 | `UNASSIGNED_CANCEL_AFTER_SEC`, `UNPAID_CANCEL_AFTER_SEC` | Cancel a READY order no rider took (30 min) or an unpaid order (1 h); 0 turns a rule off |
 | `SUPPORT_RATE_LIMIT_MAX` | Per-user limit per window on `POST /api/support/ask` (20/min), on top of the general 600/min, since each question may cost an LLM call |
+| `RIDER_PICKUP_TIMEOUT_SEC` | An accepted order not picked up within this time (20 min) is released back to dispatch; 0 turns it off |
 | `RIDER_OFFLINE_AFTER_SEC`, `RIDER_RELEASE_GRACE_SEC` | Silent this long means offline (60 s), which also releases an accepted order before pickup; after a restart (Redis starts empty) releases wait 60 s so riders can ping again |
 | `IDEMPOTENCY_TTL_HOURS`, `IDEMPOTENCY_REAP_MS` | An order key is remembered for 24 h; expired keys are deleted every hour |
 | `GEMINI_API_KEYS`, `GEMINI_MODEL` | Gemini keys (comma-separated) and model, default `gemini-3.5-flash-lite` |
@@ -58,7 +59,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 145 tests against real Postgres + Redis (also run by GitHub Actions on every push)
+npm test                    # 149 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -136,7 +137,9 @@ Every status before `DELIVERED` has a way out, so no order can be stuck:
 
 A rider who goes silent for `RIDER_OFFLINE_AFTER_SEC` after accepting, before pickup, is released: the order goes
 back to dispatch and that rider is not offered it again. After pickup the food is with the rider, so the order is
-not released; support answers and the delay report say `RIDER_OFFLINE`.
+not released; support answers and the delay report say `RIDER_OFFLINE`. A rider who keeps pinging but has not
+picked up within `RIDER_PICKUP_TIMEOUT_SEC` (20 min) of accepting is released the same way, so no rider account
+can hold orders for ever.
 
 Service-level timeouts close what nobody can complete: a READY order no rider takes within
 `UNASSIGNED_CANCEL_AFTER_SEC` (30 min) and an order not paid within `UNPAID_CANCEL_AFTER_SEC` (1 h) are cancelled.
