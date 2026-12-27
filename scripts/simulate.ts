@@ -17,6 +17,7 @@ const PING_MS = Number(process.env.PING_MS ?? 5000);
 const SPEED_KMPH = Number(process.env.SIM_SPEED_KMPH ?? 300); // fast-forward so trips finish within the run
 const SECRET = process.env.SIM_WEBHOOK_SECRET ?? 'whsec_aiopen_r2_test';
 const NEAR = { lat: Number(process.env.NEAR_LAT ?? 12.9716), lng: Number(process.env.NEAR_LNG ?? 77.5946) };
+const GRACE_SEC = Number(process.env.GRACE_SEC ?? 300); // after the run, time to finish deliveries
 
 type Pt = { lat: number; lng: number };
 type Actor = { id: string; token: string };
@@ -24,6 +25,7 @@ type Job = { orderId: string; pickup: Pt; dropoff: Pt; picked: boolean };
 
 const stats = { created: 0, paid: 0, ready: 0, offersSeen: 0, accepted: 0, acceptConflicts: 0, delivered: 0, errors: 0 };
 const acceptedBy = new Map<string, string[]>(); // order -> riders whose accept returned 200
+const ownOrders = new Set<string>(); // orders this run created (a shared server may hold others)
 let maxLoadSeen = 0;
 
 async function call(method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -87,7 +89,7 @@ async function riderLoop(rider: Actor, end: number) {
       lastPing = Date.now();
     }
     await sleep(1000);
-    if (Date.now() > end + 60_000) break; // grace period to finish deliveries
+    if (Date.now() > end + GRACE_SEC * 1000) break; // grace period to finish deliveries
   }
 }
 
@@ -96,6 +98,7 @@ async function orderFlow(customer: Actor, restaurant: Actor) {
   if (created.status !== 201) return void stats.errors++;
   stats.created++;
   const order = created.json;
+  ownOrders.add(order.id);
 
   const raw = JSON.stringify({ id: `evt_${order.id}`, type: 'payment.succeeded', data: { order_id: order.id, amount: order.total } });
   const t = Math.floor(Date.now() / 1000);
@@ -132,7 +135,10 @@ async function main() {
 
   const doubles = [...acceptedBy.entries()].filter(([, rs]) => rs.length > 1);
   console.log('\nResult', JSON.stringify(stats, null, 2));
-  console.log(`Orders assigned: ${acceptedBy.size}/${stats.ready}`);
+  const own = [...acceptedBy.keys()].filter((id) => ownOrders.has(id)).length;
+  console.log(`Orders assigned: ${own}/${stats.ready}`);
+  // On a shared server, riders may also take READY orders left by earlier runs; that is correct dispatch.
+  console.log(`Older orders on the server also taken by these riders: ${acceptedBy.size - own}`);
   console.log(`Double assignments: ${doubles.length}`);
   console.log(`Max orders held by one rider: ${maxLoadSeen} (capacity ${CAPACITY})`);
   process.exit(doubles.length || maxLoadSeen > CAPACITY ? 1 : 0);

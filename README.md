@@ -71,7 +71,8 @@ BASE_URL=http://localhost:3000 RIDERS=100 ORDERS=300 DURATION_SEC=120 npm run si
 ```
 
 Local result: 300/300 assigned, 0 double assignments, 0 over capacity, 0.67 s average from READY to an
-accepted rider. Live (Render free plan, 0.1 CPU): 300/300 assigned, 0 double assignments, max 2 orders per rider, 0 errors.
+accepted rider. Live (Render free plan, 0.1 CPU): 300/300 assigned and delivered, 0 double assignments, max 2 orders per rider,
+0 errors, and `GET /api/eval/invariants` all 0 afterwards; raw output in [benchmarks/simulate-live-2026-12-27.txt](benchmarks/simulate-live-2026-12-27.txt).
 
 ## API
 

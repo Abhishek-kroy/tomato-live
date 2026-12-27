@@ -1,0 +1,30 @@
+Simulating 300 orders and 100 riders over 120s against https://tomato-live-d06d.onrender.com
+{"created":300,"paid":300,"ready":300,"offersSeen":260,"accepted":256,"acceptConflicts":0,"delivered":66,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":279,"accepted":279,"acceptConflicts":0,"delivered":84,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":102,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":117,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":145,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":174,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":211,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":234,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":256,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":276,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":289,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":294,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":295,"errors":0}
+{"created":300,"paid":300,"ready":300,"offersSeen":300,"accepted":300,"acceptConflicts":0,"delivered":299,"errors":0}
+
+Result {
+  "created": 300,
+  "paid": 300,
+  "ready": 300,
+  "offersSeen": 300,
+  "accepted": 300,
+  "acceptConflicts": 0,
+  "delivered": 300,
+  "errors": 0
+}
+Orders assigned: 300/300
+Older orders on the server also taken by these riders: 0
+Double assignments: 0
+Max orders held by one rider: 2 (capacity 2)
