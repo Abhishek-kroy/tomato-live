@@ -15,15 +15,20 @@ export function verifySignature(
   nowSec = Math.floor(Date.now() / 1000),
 ): SignatureCheck {
   if (!header) return { ok: false, reason: 'MALFORMED' };
-  const parts = Object.fromEntries(header.split(',').map((p) => p.trim().split('=') as [string, string]));
-  const t = Number(parts.t);
-  const v1 = parts.v1;
-  if (!Number.isInteger(t) || !v1 || !/^[0-9a-f]+$/i.test(v1)) return { ok: false, reason: 'MALFORMED' };
+  // The header may carry several v1 signatures (e.g. during secret rotation). As Stripe's docs say, the request
+  // is valid if any v1 matches; entries are not order-dependent, and other schemes are ignored.
+  const pairs = header.split(',').map((p) => p.trim().split('='));
+  const t = Number(pairs.find(([k]) => k === 't')?.[1]);
+  const v1s = pairs.filter(([k, v]) => k === 'v1' && v && /^[0-9a-f]+$/i.test(v)).map(([, v]) => v);
+  if (!Number.isInteger(t) || !v1s.length) return { ok: false, reason: 'MALFORMED' };
 
   const expected = Buffer.from(sign(secret, t, rawBody), 'hex');
-  const given = Buffer.from(v1, 'hex');
   // Constant-time compare so the check doesn't leak how many bytes matched.
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return { ok: false, reason: 'BAD_SIGNATURE' };
+  const matches = v1s.some((v1) => {
+    const given = Buffer.from(v1, 'hex');
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
+  if (!matches) return { ok: false, reason: 'BAD_SIGNATURE' };
 
   // The timestamp is inside the signed payload, so an old captured request can't be re-dated: replay blocked.
   if (Math.abs(nowSec - t) > toleranceSec) return { ok: false, reason: 'STALE_TIMESTAMP' };
