@@ -18,7 +18,9 @@ export function verifySignature(
   // The header may carry several v1 signatures (e.g. during secret rotation). As Stripe's docs say, the request
   // is valid if any v1 matches; entries are not order-dependent, and other schemes are ignored.
   const pairs = header.split(',').map((p) => p.trim().split('='));
-  const t = Number(pairs.find(([k]) => k === 't')?.[1]);
+  // t must be plain digits: "1800000000.0" parses as the same number but is not the text that was signed.
+  const tText = pairs.find(([k]) => k === 't')?.[1] ?? '';
+  const t = /^\d+$/.test(tText) ? Number(tText) : NaN;
   const v1s = pairs.filter(([k, v]) => k === 'v1' && v && /^[0-9a-f]+$/i.test(v)).map(([, v]) => v);
   if (!Number.isInteger(t) || !v1s.length) return { ok: false, reason: 'MALFORMED' };
 

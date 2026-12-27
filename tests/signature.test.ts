@@ -26,7 +26,7 @@ describe('verifySignature', () => {
     expect(check(`t=${t},v1=${wrong},v1=${wrong}`)).toEqual({ ok: false, reason: 'BAD_SIGNATURE' });
   });
 
-  it.each([[`v1=${good}`], [`t=${t}`], [`t=abc,v1=${good}`], ['']])('reports %s as malformed', (header) => {
+  it.each([[`v1=${good}`], [`t=${t}`], [`t=abc,v1=${good}`], [`t=${t}.0,v1=${good}`], [`t=+${t},v1=${good}`], ['']])('reports %s as malformed', (header) => {
     expect(check(header)).toEqual({ ok: false, reason: 'MALFORMED' });
   });
 

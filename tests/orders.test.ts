@@ -214,6 +214,19 @@ describe('eval hook admins and webhook amount cap (round 3 findings)', () => {
     expect(open.statusCode).toBe(201);
   });
 
+  it('accepts the bearer scheme in any letter case (RFC 9110)', async () => {
+    const order = (await placeOrder(app, a)).json();
+    for (const scheme of ['bearer', 'BEARER', 'Bearer']) {
+      const res = await app.inject({ method: 'GET', url: `/api/orders/${order.id}`, headers: { authorization: `${scheme} ${a.customers[0].token}` } });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
+  it('rejects a webhook event id longer than 255 characters', async () => {
+    const order = (await placeOrder(app, a)).json();
+    expect((await pay(app, order.id, 240, 'e'.repeat(256))).statusCode).toBe(400);
+  });
+
   it.each([1e10, 1e308])('returns 400, not 500, for a webhook amount of %s', async (amount) => {
     const order = (await placeOrder(app, a)).json();
     expect((await pay(app, order.id, amount, `evt_big_${amount}_${order.id}`)).statusCode).toBe(400);

@@ -14,7 +14,7 @@ const log = moduleLogger('payments');
 const MAX_AMOUNT = 10000000;
 
 const eventBody = z.object({
-  id: z.coerce.string().min(1),
+  id: z.coerce.string().min(1).max(255),
   type: z.string().min(1),
   // Money has whole paise only (as payment providers send integer minor units), so 1.0000000001 is rejected.
   data: z.object({ order_id: z.uuid(), amount: z.coerce.number().nonnegative().max(MAX_AMOUNT).refine((a) => Number(a.toFixed(2)) === a, 'amount has more than 2 decimal places') }),

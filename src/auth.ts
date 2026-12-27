@@ -20,11 +20,17 @@ export function signToken(actor: Actor): string {
   });
 }
 
+/** The token from "Authorization: Bearer <token>". The scheme name is case-insensitive (RFC 9110 §11.1). */
+function bearerToken(header: string | undefined): string | null {
+  const m = header?.match(/^bearer +(\S+)\s*$/i);
+  return m ? m[1] : null;
+}
+
 function readActor(req: FastifyRequest): Actor {
-  const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) throw new AppError(401, 'UNAUTHORIZED', 'Missing bearer token');
+  const token = bearerToken(req.headers.authorization);
+  if (!token) throw new AppError(401, 'UNAUTHORIZED', 'Missing bearer token');
   try {
-    const payload = jwt.verify(header.slice(7), config.JWT_SECRET) as jwt.JwtPayload;
+    const payload = jwt.verify(token, config.JWT_SECRET) as jwt.JwtPayload;
     return { id: String(payload.sub), role: payload.role as Role };
   } catch {
     throw new AppError(401, 'UNAUTHORIZED', 'Invalid or expired token');
@@ -38,10 +44,10 @@ function readActor(req: FastifyRequest): Actor {
  * documents that a client-sent value is replaced).
  */
 export function rateLimitKey(req: FastifyRequest): string {
-  const header = req.headers.authorization;
-  if (header?.startsWith('Bearer ')) {
+  const token = bearerToken(req.headers.authorization);
+  if (token) {
     try {
-      return `user:${(jwt.verify(header.slice(7), config.JWT_SECRET) as jwt.JwtPayload).sub}`;
+      return `user:${(jwt.verify(token, config.JWT_SECRET) as jwt.JwtPayload).sub}`;
     } catch {
       // not a valid token: fall through to the IP
     }
