@@ -18,9 +18,6 @@ const eventBody = z.object({
 
 export async function paymentRoutes(app: FastifyInstance) {
   app.withTypeProvider<ZodTypeProvider>().post('/api/payments/webhook', {
-    // The provider calls without a token, so its key is an IP; its own group keeps other
-    // unauthenticated traffic from the same IP from using up the webhook's limit.
-    config: { rateLimit: { groupId: 'webhook' } },
     schema: {
       tags: ['payments'],
       summary: 'Signed payment webhook. Forged, stale (replayed) and duplicate events are rejected or ignored.',

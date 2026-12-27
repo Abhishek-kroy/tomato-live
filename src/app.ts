@@ -1,13 +1,12 @@
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import rateLimit from '@fastify/rate-limit';
 import { jsonSchemaTransform, serializerCompiler, validatorCompiler } from '@fastify/type-provider-zod';
 import { config } from './config.js';
 import { errorBody, errorHandler } from './errors.js';
 import { redis } from './redis.js';
 import { pool } from './db/pool.js';
-import { rateLimitKey } from './auth.js';
+import { registerRateLimit } from './ratelimit.js';
 import { logger } from './logger.js';
 
 export type Route = (app: FastifyInstance) => Promise<void> | void;
@@ -44,12 +43,7 @@ export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
 
   if (config.RATE_LIMIT_ENABLED) {
     // Shared Redis store so the limit holds across instances. Keyed by verified user, else IP (see rateLimitKey).
-    await app.register(rateLimit, {
-      max: config.RATE_LIMIT_MAX,
-      timeWindow: config.RATE_LIMIT_WINDOW_MS,
-      redis,
-      keyGenerator: rateLimitKey,
-    });
+    await registerRateLimit(app, { max: config.RATE_LIMIT_MAX, timeWindow: config.RATE_LIMIT_WINDOW_MS, redis });
   }
 
   app.get('/health', { schema: { hide: true } }, async () => {

@@ -1,35 +1,40 @@
-// Rate-limit keys: verified user, else IP; junk tokens can't open fresh buckets; the webhook has its own group.
+// Rate limiting: one app-level hook, keyed by verified user else IP; runs before auth; webhook has its own group.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
-import rateLimit from '@fastify/rate-limit';
-import { rateLimitKey, signToken } from '../src/auth.js';
+import { requireRole, signToken } from '../src/auth.js';
+import { errorHandler } from '../src/errors.js';
+import { registerRateLimit } from '../src/ratelimit.js';
 
 let app: FastifyInstance;
 const get = (url: string, token?: string) => app.inject({ method: 'GET', url, headers: token ? { authorization: `Bearer ${token}` } : {} });
 
 beforeAll(async () => {
   app = Fastify();
-  await app.register(rateLimit, { max: 2, timeWindow: 60_000, keyGenerator: rateLimitKey }); // in-memory store
-  app.get('/a', async () => 'ok');
-  app.get('/hook', { config: { rateLimit: { groupId: 'webhook' } } }, async () => 'ok');
+  app.setErrorHandler(errorHandler);
+  await registerRateLimit(app, { max: 2, timeWindow: 60_000 }); // in-memory store
+  app.get('/open', async () => 'ok');
+  app.get('/private', { onRequest: requireRole('customer') }, async () => 'ok');
+  app.get('/api/payments/webhook', async () => 'ok');
   await app.ready();
 });
 afterAll(() => app.close());
 
-describe('rate-limit key', () => {
-  it('a different junk token each time does not get a fresh limit', async () => {
+describe('rate limiting', () => {
+  it('counts requests the auth check rejects, and junk tokens share one bucket', async () => {
     const codes = [];
-    for (let i = 0; i < 3; i++) codes.push((await get('/a', `junk-${i}`)).statusCode);
-    expect(codes).toEqual([200, 200, 429]);
+    for (let i = 0; i < 3; i++) codes.push((await get('/private', `junk-${i}`)).statusCode);
+    expect(codes).toEqual([401, 401, 429]);
   });
 
   it('a verified user has their own limit, separate from the IP', async () => {
     const t = signToken({ id: 'u1', role: 'customer' });
-    expect([(await get('/a', t)).statusCode, (await get('/a', t)).statusCode, (await get('/a', t)).statusCode]).toEqual([200, 200, 429]);
+    const codes = [];
+    for (let i = 0; i < 3; i++) codes.push((await get('/private', t)).statusCode);
+    expect(codes).toEqual([200, 200, 429]);
   });
 
   it('the webhook group is not used up by other unauthenticated calls', async () => {
-    expect((await get('/a')).statusCode).toBe(429); // this IP's general bucket is spent
-    expect((await get('/hook')).statusCode).toBe(200);
+    expect((await get('/open')).statusCode).toBe(429); // this IP's general bucket is spent
+    expect((await get('/api/payments/webhook')).statusCode).toBe(200);
   });
 });
