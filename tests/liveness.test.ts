@@ -83,7 +83,7 @@ describe('an assigned rider who goes offline', () => {
     expect((await pool.query(`SELECT active_orders FROM riders WHERE id = $1`, [rider.id])).rows[0].active_orders).toBe(0);
   });
 
-  it('a rider who keeps pinging is never released', async () => {
+  it('a rider who keeps pinging is not released within the pickup timeout', async () => {
     const a = await actors(1);
     const id = await readyOrder(a);
     await runDispatchTick();
@@ -91,6 +91,22 @@ describe('an assigned rider who goes offline', () => {
     await accept(a, offer.rider_id, offer.id);
     expect((await runDispatchTick()).released).toBe(0);
     expect((await findOrder(pool, id))!.rider_id).toBe(offer.rider_id);
+  });
+
+  it('a rider who keeps pinging but never picks up is released after the pickup timeout', async () => {
+    const a = await actors(2);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    await accept(a, offer.rider_id, offer.id);
+    await redis.zadd('riders:lastseen', Date.now(), offer.rider_id); // still online
+    await pool.query(`UPDATE orders SET assigned_at = now() - interval '21 minutes' WHERE id = $1`, [id]);
+
+    expect((await runDispatchTick()).released).toBe(1);
+    expect((await findOrder(pool, id))!).toMatchObject({ status: 'READY', rider_id: null });
+    expect((await pendingOffer(id)).rider_id).not.toBe(offer.rider_id);
+    const ev = await pool.query(`SELECT data FROM order_events WHERE order_id = $1 AND type = 'rider_released'`, [id]);
+    expect(ev.rows[0].data.reason).toBe('no pickup in time');
   });
 });
 

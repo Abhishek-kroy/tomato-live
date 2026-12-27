@@ -35,6 +35,8 @@ const schema = z.object({
   IDEMPOTENCY_REAP_MS: int.positive().default(3600000),
 
   RIDER_OFFLINE_AFTER_SEC: int.positive().default(60),
+  // A rider who accepted but has not picked up within this time is released (0 = off).
+  RIDER_PICKUP_TIMEOUT_SEC: int.min(0).default(1200),
   // Most riders one offline sweep removes; keeps each atomic Redis script short (scripts block Redis while they run).
   RIDER_OFFLINE_SWEEP_BATCH: int.positive().default(1000),
   OFFLINE_SWEEP_MS: int.positive().default(5000),

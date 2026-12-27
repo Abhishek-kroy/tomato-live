@@ -20,16 +20,25 @@ export async function releaseOfflineRiders(now = Date.now()): Promise<number> {
   // Give riders one offline window to ping again before judging them.
   if (now - startedAt < config.RIDER_RELEASE_GRACE_SEC * 1000) return 0;
 
-  const r = await pool.query<{ id: string; rider_id: string }>(
-    `SELECT id, rider_id FROM orders WHERE status = 'READY' AND rider_id IS NOT NULL ORDER BY assigned_at LIMIT 1000`,
+  const r = await pool.query<{ id: string; rider_id: string; assigned_at: Date }>(
+    `SELECT id, rider_id, assigned_at FROM orders WHERE status = 'READY' AND rider_id IS NOT NULL ORDER BY assigned_at LIMIT 1000`,
   );
   if (!r.rowCount) return 0;
   const seen = await redis.zmscore('riders:lastseen', ...r.rows.map((o) => o.rider_id));
   const cutoff = now - config.RIDER_OFFLINE_AFTER_SEC * 1000;
-  const gone = r.rows.filter((_, i) => seen[i] === null || Number(seen[i]) < cutoff);
+  // Also a rider who keeps pinging but has not picked up within RIDER_PICKUP_TIMEOUT_SEC of accepting:
+  // otherwise one rider account could hold orders for ever (0 turns this rule off).
+  const pickupCutoff = now - config.RIDER_PICKUP_TIMEOUT_SEC * 1000;
+  const gone = r.rows
+    .map((o, i) => ({
+      ...o,
+      reason: seen[i] === null || Number(seen[i]) < cutoff ? 'rider offline'
+        : config.RIDER_PICKUP_TIMEOUT_SEC > 0 && o.assigned_at.getTime() < pickupCutoff ? 'no pickup in time' : null,
+    }))
+    .filter((o) => o.reason);
 
   let released = 0;
-  for (const { id, rider_id } of gone) {
+  for (const { id, rider_id, reason } of gone) {
     // Lock order: order -> offer -> rider, the same as a status change and an accept.
     const order = await withTx(async (c) => {
       const u = await c.query<OrderRow>(
@@ -41,14 +50,14 @@ export async function releaseOfflineRiders(now = Date.now()): Promise<number> {
       // CANCELLED also keeps this rider off the order for OFFER_RETRY_AFTER_SEC.
       await c.query(`UPDATE offers SET status = 'CANCELLED', responded_at = now() WHERE order_id = $1 AND rider_id = $2 AND status = 'ACCEPTED'`, [id, rider_id]);
       await releaseRider(c, rider_id);
-      await logEvent(c, id, 'rider_released', { actorRole: 'system', data: { rider_id, reason: 'rider offline' } });
+      await logEvent(c, id, 'rider_released', { actorRole: 'system', data: { rider_id, reason } });
       return u.rows[0];
     });
     if (!order) continue;
     released++;
     await redis.srem(riderOrdersKey(rider_id), id);
     await notifyOrderChanged(order);
-    log.warn({ order_id: id, rider_id, offline_after_sec: config.RIDER_OFFLINE_AFTER_SEC }, 'assigned rider went offline before pickup; order released for dispatch');
+    log.warn({ order_id: id, rider_id, reason }, 'assigned rider released before pickup; order back to dispatch');
   }
   return released;
 }
