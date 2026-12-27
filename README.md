@@ -30,7 +30,7 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | Feature | Status |
 |---|---|
 | M1 to M7 (auth, state machine, locations, dispatch, tracking, payments, AI support) | Done, working on the live link |
-| G1 dispatch race tests, G2 simulator | Done (162 tests in CI; live simulator run in `benchmarks/`) |
+| G1 dispatch race tests, G2 simulator | Done (163 tests in CI; live simulator run in `benchmarks/`) |
 | Bonus: batching, surge-aware radius, rate limiting | Done, working on the live link |
 | Not built | Refund events on cancelling a paid order; road-network ETAs (ETA is straight-line × 1.3 plus a learned correction); admin approval for new restaurant and rider accounts; H3-partitioned matching is coded but off by default |
 
@@ -96,7 +96,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 162 tests against real Postgres + Redis (also run by GitHub Actions on every push)
+npm test                    # 163 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
