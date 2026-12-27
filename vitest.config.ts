@@ -16,6 +16,7 @@ export default defineConfig({
       JWT_SECRET: 'test-secret-at-least-16-chars',
       WEBHOOK_SECRET: 'whsec_aiopen_r2_test',
       GEMINI_API_KEYS: '',
+      GROQ_API_KEYS: '',
     },
   },
 });
