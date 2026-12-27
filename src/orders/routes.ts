@@ -44,7 +44,8 @@ const createBody = z.preprocess(
             price: money(0, 100000),
           }),
         )
-        .max(100),
+        .max(100)
+        .default([]), // optional: an order may give only a total
       total: money(0, MAX_TOTAL).optional(),
       dropoff: pointSchema.optional(),
     })
@@ -99,7 +100,7 @@ export async function orderRoutes(app: FastifyInstance) {
     onRequest: requireRole('customer', 'restaurant', 'rider', 'admin'),
     schema: {
       tags: ['orders'],
-      summary: 'Move an order to its next status. Illegal transitions return 409 INVALID_TRANSITION.',
+      summary: 'Move an order to its next status (status is case-insensitive). Illegal transitions return 409 INVALID_TRANSITION; a role that may not make the move gets 403.',
       params: idParam,
       body: statusBody,
     },
