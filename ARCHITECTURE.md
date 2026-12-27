@@ -113,7 +113,7 @@ and offers the order to the next best rider, excluding riders who already let it
 **Rider accepts and then goes offline (liveness).** Safety ("never two riders") is not enough: every order must
 also keep moving. Each tick releases orders whose assigned rider has been silent for `RIDER_OFFLINE_AFTER_SEC`
 and that are not yet picked up: in one guarded transaction the order loses its rider, the accepted offer becomes
-`CANCELLED` (so that rider is skipped for `OFFER_RETRY_AFTER_SEC`) and the rider's slot is freed; the order is
+`CANCELLED` (so that rider is never offered this order again) and the rider's slot is freed; the order is
 then dispatched again in the same tick. This is the same rule as offer expiry, and FoodMatch's (an assigned
 order stays open to reassignment until pickup). After pickup nothing is released, because the food is with the
 rider: the delay reason becomes `RIDER_OFFLINE` and ops can cancel. Redis keeps no data across a restart, so for
@@ -129,7 +129,8 @@ of accepting is released the same way, so one rider account cannot hold orders f
 
 **Service-level timeouts.** The same tick cancels a READY order that no rider has taken within
 `UNASSIGNED_CANCEL_AFTER_SEC` (30 min) and a PLACED order not paid within `UNPAID_CANCEL_AFTER_SEC` (1 h, like a
-payment session expiring). Picked-up orders are never auto-cancelled: the food is with a rider, so ops decide.
+payment session expiring). A picked-up order is cancelled only as a lost delivery: its rider offline and
+`LOST_DELIVERY_CANCEL_AFTER_SEC` (2 h) since pickup, which gives ops a long window to reach the rider first.
 
 ### Measured (local, `npm run simulate`, 100 riders, 300 orders in 2 minutes, capacity 2)
 
@@ -257,7 +258,7 @@ eta      = base + residual + (not yet ready ? remaining prep : 0) + ETA_BUFFER_S
 ```
 
 A fresh `eta` event is sent after every rider ping and every status change. An unpaid order has no ETA (it
-cannot move until paid); a picked-up order whose rider location is not known yet is estimated from the restaurant.
+cannot move until paid); a picked-up order whose rider cannot be seen has no ETA (`null`) until the rider pings again.
 
 **Simplified:** no road graph or neural model; the residual is an exponentially weighted moving average
 learned from completed legs.
@@ -306,7 +307,8 @@ question -> Gemini (gemini-3.5-flash-lite)      -- tool call forced on the first
   call can't stack several timeouts. Timeouts are set from measured latency (`scripts/benchmark-ai.ts`, results in `benchmarks/`).
 
 - **Delay classifier** (rule-based, testable): `PAYMENT_PENDING`, `RESTAURANT_SLOW`, `NO_RIDER_AVAILABLE`,
-  `RIDER_FAR`, `IN_TRANSIT_SLOW`, thresholds from env. Ops view: `GET /api/admin/delays`.
+  `RIDER_OFFLINE`, `RIDER_FAR`, `IN_TRANSIT_SLOW` (plus `ON_TIME`, and `CLOSED` for delivered or cancelled orders),
+  thresholds from env. Ops view: `GET /api/admin/delays`.
 - **Key pools:** one per provider (`GEMINI_API_KEYS`, `GROQ_API_KEYS`, comma-separated). Per-key token bucket at the
   free-tier rate (`GEMINI_RPM_PER_KEY`=15, `GROQ_RPM_PER_KEY`=10); on `429` the key cools down for `Retry-After` or
   `GEMINI_COOLDOWN_SEC`; a circuit breaker opens after `GEMINI_BREAKER_FAILURES` errors. Gemini quotas are per
