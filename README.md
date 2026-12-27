@@ -16,14 +16,14 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | Requirement | How |
 |---|---|
 | M1 Auth and roles | JWT with `customer` / `restaurant` / `rider` / `admin`; Zod validation; one error format `{"error": {"code", "message", "details"}}` |
-| M2 State machine | `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` plus cancellation rules; each change is a guarded SQL update; `Idempotency-Key` on order creation |
-| M3 Rider locations | Redis GEO + last-seen sorted set, no database write per ping; riders silent for 60 s go offline |
+| M2 State machine | `PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED` plus cancellation rules; each change is a guarded SQL update; `Idempotency-Key` required on order creation (400 `IDEMPOTENCY_KEY_MISSING` without it) |
+| M3 Rider locations | Redis GEO + last-seen sorted set, no database write per ping; riders silent for 60 s go offline (found and removed in one atomic Lua script) |
 | M4 Dispatch | Queue-driven worker; batched min-cost matching (Hungarian algorithm) every second; 30 s offers; database-enforced: never two riders per order, never over capacity |
-| M5 Live tracking | SSE stream with status, location and ETA events; ETA = physics estimate + learned correction |
+| M5 Live tracking | SSE stream with status, location and ETA events; ETA = rider-assignment stage + physics estimate + learned correction |
 | M6 Payments | Stripe-style signed webhook; forged, stale and duplicate events rejected; the amount must equal the order total and a cancelled order cannot be paid; orders can be accepted only once paid |
 | M7 AI support | Tool calling over real order data: Gemini first, Groq if Gemini fails, then a template built from the same data. Every AI answer must pass a grounding check (it called a tool and states the real status). Delay classifier for ops |
 | G1 / G2 | Integration tests for dispatch races; simulator with 100 moving riders |
-| Bonus | Order batching, surge-aware radius (H3), Redis-backed rate limiting |
+| Bonus | Order batching, surge-aware radius (H3), Redis-backed rate limiting keyed by verified user (else IP) |
 
 ## Run locally
 
@@ -52,7 +52,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 66 tests against real Postgres + Redis
+npm test                    # 75 tests against real Postgres + Redis
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -76,7 +76,7 @@ All routes except the webhook, registration and test hooks need `Authorization: 
 | Method | Path | Who |
 |---|---|---|
 | POST | `/api/auth/register` | anyone: create a customer, restaurant or rider |
-| POST | `/api/orders` (header `Idempotency-Key`) | customer |
+| POST | `/api/orders` (required header `Idempotency-Key`) | customer |
 | GET | `/api/orders/:id` | the order's customer, restaurant, rider, or admin |
 | POST | `/api/orders/:id/status` `{"status": "ACCEPTED"}` | per the state machine |
 | GET | `/api/orders/:id/track` | **SSE** live tracking (see below) |
@@ -111,7 +111,7 @@ also works. The stream sends:
 | `snapshot` | on connect: `status`, `rider_id`, `rider_location`, `eta` |
 | `status` | every status change, including rider assignment |
 | `location` | each rider ping: `lat`, `lng` |
-| `eta` | after each ping: `eta_seconds`, `eta_at`, `leg` (`waiting` / `to_restaurant` / `to_customer`) |
+| `eta` | after each ping: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`) |
 
 A `: heartbeat` comment every 15 s keeps proxies from closing the stream; it closes after `DELIVERED` or `CANCELLED`.
 
@@ -121,8 +121,8 @@ A `: heartbeat` comment every 15 s keeps proxies from closing the stream; it clo
 { "error": { "code": "INVALID_TRANSITION", "message": "Cannot move an order from PLACED to DELIVERED", "details": { "from": "PLACED", "to": "DELIVERED" } } }
 ```
 
-Common codes: `VALIDATION_ERROR` 400, `UNAUTHORIZED` 401, `SIGNATURE_*` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
-`INVALID_TRANSITION` / `PAYMENT_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` / `OFFER_EXPIRED` / `RIDER_AT_CAPACITY` /
+Common codes: `VALIDATION_ERROR` / `IDEMPOTENCY_KEY_MISSING` 400, `UNAUTHORIZED` 401, `SIGNATURE_*` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
+`INVALID_TRANSITION` / `PAYMENT_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` / `AMOUNT_MISMATCH` / `ORDER_CANCELLED` / `OFFER_EXPIRED` / `RIDER_AT_CAPACITY` /
 `ALREADY_ASSIGNED` 409, `RATE_LIMITED` 429.
 
 ## Deploy (Render + Neon, all free tiers)
