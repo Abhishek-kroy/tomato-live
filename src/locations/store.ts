@@ -3,6 +3,7 @@
 //   riders:lastseen  ZSET      -> score = last ping time (ms), for offline detection
 //   rider:<id>:orders SET      -> orders the rider is carrying, to fan out tracking events
 import { config } from '../config.js';
+import type { Result } from 'ioredis';
 import { redis } from '../redis.js';
 import type { Point } from '../geo.js';
 import { moduleLogger } from '../logger.js';
@@ -39,12 +40,30 @@ export async function nearbyRiders(p: Point, radiusKm: number, count: number): P
   }));
 }
 
-/** Removes riders silent for longer than RIDER_OFFLINE_AFTER_SEC. Returns their ids. */
+// Find-and-remove in one Lua script: Redis runs a script atomically, so a rider who pings during
+// the sweep can't be removed by mistake (a separate read then delete could). Key names come in KEYS,
+// as the Redis docs require; a GEO set is a sorted set, so ZREM removes from it.
+redis.defineCommand('sweepOfflineRiders', {
+  numberOfKeys: 2,
+  lua: `
+    local stale = redis.call('ZRANGE', KEYS[1], '-inf', '(' .. ARGV[1], 'BYSCORE', 'LIMIT', 0, ARGV[2])
+    if #stale > 0 then
+      redis.call('ZREM', KEYS[1], unpack(stale))
+      redis.call('ZREM', KEYS[2], unpack(stale))
+    end
+    return stale`,
+});
+
+declare module 'ioredis' {
+  interface RedisCommander<Context> {
+    sweepOfflineRiders(seenKey: string, geoKey: string, cutoffMs: number, limit: number): Result<string[], Context>;
+  }
+}
+
+/** Removes riders silent for longer than RIDER_OFFLINE_AFTER_SEC (at most RIDER_OFFLINE_SWEEP_BATCH per call). Returns their ids. */
 export async function sweepOffline(now = Date.now()): Promise<string[]> {
   const cutoff = now - config.RIDER_OFFLINE_AFTER_SEC * 1000;
-  const stale = await redis.zrangebyscore(SEEN_KEY, '-inf', `(${cutoff}`);
-  if (stale.length) await redis.multi().zrem(GEO_KEY, ...stale).zrem(SEEN_KEY, ...stale).exec();
-  return stale;
+  return redis.sweepOfflineRiders(SEEN_KEY, GEO_KEY, cutoff, config.RIDER_OFFLINE_SWEEP_BATCH);
 }
 
 export function startOfflineSweeper(): () => Promise<void> {

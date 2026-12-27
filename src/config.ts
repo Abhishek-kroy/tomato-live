@@ -30,6 +30,8 @@ const schema = z.object({
   IDEMPOTENCY_TTL_HOURS: int.positive().default(24),
 
   RIDER_OFFLINE_AFTER_SEC: int.positive().default(60),
+  // Most riders one offline sweep removes; keeps each atomic Redis script short (scripts block Redis while they run).
+  RIDER_OFFLINE_SWEEP_BATCH: int.positive().default(1000),
   OFFLINE_SWEEP_MS: int.positive().default(5000),
   DEFAULT_RIDER_CAPACITY: int.positive().default(2),
 
