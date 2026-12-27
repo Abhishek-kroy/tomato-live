@@ -11,10 +11,11 @@ const get = (url: string, token?: string) => app.inject({ method: 'GET', url, he
 beforeAll(async () => {
   app = Fastify();
   app.setErrorHandler(errorHandler);
-  await registerRateLimit(app, { max: 2, timeWindow: 60_000 }); // in-memory store
+  await registerRateLimit(app, { max: 2, timeWindow: 60_000, supportMax: 1 }); // in-memory store
   app.get('/open', async () => 'ok');
   app.get('/private', { onRequest: requireRole('customer') }, async () => 'ok');
   app.get('/api/payments/webhook', async () => 'ok');
+  app.get('/api/support/ask', { onRequest: requireRole('customer') }, async () => 'ok');
   await app.ready();
 });
 afterAll(() => app.close());
@@ -36,5 +37,12 @@ describe('rate limiting', () => {
   it('the webhook group is not used up by other unauthenticated calls', async () => {
     expect((await get('/open')).statusCode).toBe(429); // this IP's general bucket is spent
     expect((await get('/api/payments/webhook')).statusCode).toBe(200);
+  });
+
+  it('support questions have their own, tighter per-user limit', async () => {
+    const t = signToken({ id: 'u2', role: 'customer' });
+    expect((await get('/api/support/ask', t)).statusCode).toBe(200);
+    expect((await get('/api/support/ask', t)).statusCode).toBe(429);
+    expect((await get('/private', t)).statusCode).toBe(200); // the general limit is separate
   });
 });

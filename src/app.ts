@@ -43,7 +43,7 @@ export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
 
   if (config.RATE_LIMIT_ENABLED) {
     // Shared Redis store so the limit holds across instances. Keyed by verified user, else IP (see rateLimitKey).
-    await registerRateLimit(app, { max: config.RATE_LIMIT_MAX, timeWindow: config.RATE_LIMIT_WINDOW_MS, redis });
+    await registerRateLimit(app, { max: config.RATE_LIMIT_MAX, timeWindow: config.RATE_LIMIT_WINDOW_MS, supportMax: config.SUPPORT_RATE_LIMIT_MAX, redis });
   }
 
   app.get('/health', { schema: { hide: true } }, async () => {
