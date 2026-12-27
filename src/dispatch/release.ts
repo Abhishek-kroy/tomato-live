@@ -47,7 +47,7 @@ export async function releaseOfflineRiders(now = Date.now()): Promise<number> {
         [id, rider_id],
       );
       if (!u.rowCount) return null; // picked up or cancelled meanwhile
-      // CANCELLED also keeps this rider off the order for OFFER_RETRY_AFTER_SEC.
+      // CANCELLED also keeps this rider off this order for good (see loadDispatchableOrders).
       await c.query(`UPDATE offers SET status = 'CANCELLED', responded_at = now() WHERE order_id = $1 AND rider_id = $2 AND status = 'ACCEPTED'`, [id, rider_id]);
       await releaseRider(c, rider_id);
       await logEvent(c, id, 'rider_released', { actorRole: 'system', data: { rider_id, reason } });
@@ -69,7 +69,9 @@ const SYSTEM: Actor = { id: '00000000-0000-0000-0000-000000000000', role: 'admin
  * Service-level timeouts, so an order nobody can complete does not stay open for ever:
  *   READY with no rider for UNASSIGNED_CANCEL_AFTER_SEC -> cancelled (no rider took it)
  *   PLACED and unpaid for UNPAID_CANCEL_AFTER_SEC      -> cancelled (like a payment session expiring)
- * 0 turns a rule off. Picked-up orders are never auto-cancelled: the food is with a rider (ops decide).
+ *   PICKED_UP, rider offline, LOST_DELIVERY_CANCEL_AFTER_SEC after pickup -> cancelled (a lost delivery;
+ *     ops get a long window to reach the rider first, and a rider who is still pinging is never cut off)
+ * 0 turns a rule off.
  */
 export async function cancelStaleOrders(): Promise<number> {
   const r = await pool.query<{ id: string; why: string }>(
@@ -81,6 +83,20 @@ export async function cancelStaleOrders(): Promise<number> {
      LIMIT 50`,
     [config.UNASSIGNED_CANCEL_AFTER_SEC, config.UNPAID_CANCEL_AFTER_SEC],
   );
+  const lost = await pool.query<{ id: string; rider_id: string }>(
+    `SELECT id, rider_id FROM orders
+      WHERE $1::int > 0 AND status = 'PICKED_UP' AND picked_up_at < now() - make_interval(secs => $1::int)
+      ORDER BY picked_up_at LIMIT 50`,
+    [config.LOST_DELIVERY_CANCEL_AFTER_SEC],
+  );
+  if (lost.rowCount) {
+    const seen = await redis.zmscore('riders:lastseen', ...lost.rows.map((o) => o.rider_id));
+    const cutoff = Date.now() - config.RIDER_OFFLINE_AFTER_SEC * 1000;
+    lost.rows.forEach((o, i) => {
+      if (seen[i] === null || Number(seen[i]) < cutoff) r.rows.push({ id: o.id, why: `rider offline and not delivered within ${config.LOST_DELIVERY_CANCEL_AFTER_SEC} s of pickup` });
+    });
+  }
+
   let cancelled = 0;
   for (const { id, why } of r.rows) {
     try {

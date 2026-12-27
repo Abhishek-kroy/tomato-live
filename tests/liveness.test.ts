@@ -193,4 +193,28 @@ describe('service-level timeouts', () => {
     expect((await findOrder(pool, unpaid))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: not paid within 3600 s' });
     expect((await findOrder(pool, fresh))!.status).toBe('PLACED');
   });
+
+  it('cancels a lost delivery (picked up, rider offline for long), but not one whose rider still pings', async () => {
+    const a = await actors(2);
+    const pickedUp = async () => {
+      const id = await readyOrder(a);
+      await runDispatchTick();
+      const offer = await pendingOffer(id);
+      await accept(a, offer.rider_id, offer.id);
+      const rider = a.riders.find((r) => r.id === offer.rider_id)!;
+      await setStatus(app, rider.token, id, 'PICKED_UP');
+      await pool.query(`UPDATE orders SET picked_up_at = now() - interval '3 hours' WHERE id = $1`, [id]);
+      return { id, riderId: rider.id };
+    };
+    const lost = await pickedUp();
+    await goSilent(lost.riderId); // before the second order, so it goes to the other rider
+    const alive = await pickedUp();
+    expect(alive.riderId).not.toBe(lost.riderId);
+    await redis.zadd('riders:lastseen', Date.now(), alive.riderId);
+
+    await runDispatchTick();
+    expect((await findOrder(pool, lost.id))!.status).toBe('CANCELLED');
+    expect((await findOrder(pool, alive.id))!.status).toBe('PICKED_UP');
+    expect((await pool.query(`SELECT active_orders FROM riders WHERE id = $1`, [lost.riderId])).rows[0].active_orders).toBe(0);
+  });
 });

@@ -53,6 +53,8 @@ const schema = z.object({
   // Service-level timeouts (0 = off): a READY order no rider takes, and an order never paid, are cancelled.
   UNASSIGNED_CANCEL_AFTER_SEC: int.min(0).default(1800),
   UNPAID_CANCEL_AFTER_SEC: int.min(0).default(3600),
+  // A picked-up order whose rider is offline is a lost delivery after this long (0 = off).
+  LOST_DELIVERY_CANCEL_AFTER_SEC: int.min(0).default(7200),
   DISPATCH_PARTITION_H3_RES: int.min(0).max(15).default(0),
   OUTBOX_POLL_MS: int.positive().default(200),
   OUTBOX_BATCH_SIZE: int.positive().default(100),
