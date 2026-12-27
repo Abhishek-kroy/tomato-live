@@ -28,10 +28,15 @@ export async function isOnline(riderId: string, now = Date.now()): Promise<boole
 
 export type NearbyRider = { riderId: string; distanceKm: number; location: Point };
 
-/** Online riders within radiusKm of p, nearest first. */
-export async function nearbyRiders(p: Point, radiusKm: number, count: number): Promise<NearbyRider[]> {
+/**
+ * Riders within radiusKm of p, nearest first; all of them unless count is given. Callers that need free riders
+ * search without a count and filter: the nearest N may all be full. Per the Redis docs, GEOSEARCH without ANY
+ * already does work for every match in the area, so dropping COUNT costs little more than the reply size.
+ */
+export async function nearbyRiders(p: Point, radiusKm: number, count?: number): Promise<NearbyRider[]> {
+  const limit = count === undefined ? [] : ['COUNT', count];
   const rows = (await redis.geosearch(
-    GEO_KEY, 'FROMLONLAT', p.lng, p.lat, 'BYRADIUS', radiusKm, 'km', 'ASC', 'COUNT', count, 'WITHDIST', 'WITHCOORD',
+    GEO_KEY, 'FROMLONLAT', p.lng, p.lat, 'BYRADIUS', radiusKm, 'km', 'ASC', ...limit, 'WITHDIST', 'WITHCOORD',
   )) as Array<[string, string, [string, string]]>;
   return rows.map(([riderId, dist, [lng, lat]]) => ({
     riderId,

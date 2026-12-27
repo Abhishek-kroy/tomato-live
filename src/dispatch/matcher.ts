@@ -38,6 +38,10 @@ export async function runDispatchTick(): Promise<TickResult> {
   const batches = config.BATCHING_ENABLED ? makeBatches(orders) : orders.map((o) => ({ orders: [o], pickup: o.pickup, surge: false }));
   const candidates = await findCandidates(batches);
   const slots = await loadRiderSlots([...new Set([...candidates.values()].flat().map((c) => c.riderId))]);
+  // Keep the nearest DISPATCH_MAX_CANDIDATES riders with a free slot, so full riders nearby can't crowd out free ones.
+  for (const [b, riders] of candidates) {
+    candidates.set(b, riders.filter((r) => (slots.get(r.riderId)?.freeSlots ?? 0) > 0).slice(0, config.DISPATCH_MAX_CANDIDATES));
+  }
 
   let offered = 0;
   for (const group of partition(batches)) {
@@ -97,7 +101,7 @@ export function makeBatches(orders: ReadyOrder[]): Batch[] {
 /** One batch whose rider search fails (e.g. a pickup Redis can't index) gets no riders this tick; the rest still dispatch. */
 async function nearbyOrNone(b: Batch, radiusKm: number): Promise<NearbyRider[]> {
   try {
-    return await nearbyRiders(b.pickup, radiusKm, config.DISPATCH_MAX_CANDIDATES);
+    return await nearbyRiders(b.pickup, radiusKm);
   } catch (err) {
     log.warn({ order_ids: b.orders.map((o) => o.id), pickup: b.pickup, err: (err as Error).message }, 'rider search failed for batch, skipped this tick');
     return [];

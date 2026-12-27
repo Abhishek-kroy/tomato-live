@@ -47,7 +47,7 @@ export type Eta = { eta_seconds: number; eta_at: string; leg: 'to_restaurant' | 
 
 /** Travel seconds of the nearest online rider with a free slot to p, or null if none is within the dispatch radius. */
 export async function nearestFreeRiderSec(p: Point): Promise<number | null> {
-  const near = await nearbyRiders(p, config.DISPATCH_RADIUS_KM, config.DISPATCH_MAX_CANDIDATES);
+  const near = await nearbyRiders(p, config.DISPATCH_RADIUS_KM); // all in range: the nearest ones may be full
   if (!near.length) return null;
   const free = await pool.query<{ id: string }>('SELECT id FROM riders WHERE id = ANY($1) AND active_orders < capacity', [near.map((r) => r.riderId)]);
   const freeIds = new Set(free.rows.map((r) => r.id));

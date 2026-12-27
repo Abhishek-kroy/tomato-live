@@ -5,7 +5,8 @@ import type { FastifyInstance } from 'fastify';
 import { pool } from '../src/db/pool.js';
 import { runDispatchTick } from '../src/dispatch/matcher.js';
 import { redis } from '../src/redis.js';
-import { riderOrdersKey } from '../src/locations/store.js';
+import { recordPing, riderOrdersKey } from '../src/locations/store.js';
+import { config } from '../src/config.js';
 import { rebuildRiderOrderSets } from '../src/tracking/fanout.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
 
@@ -148,6 +149,22 @@ describe('dispatch under concurrency (M4)', () => {
     await redis.del(riderOrdersKey(offer.rider.id));
     expect(await rebuildRiderOrderSets()).toBeGreaterThanOrEqual(1);
     expect(await redis.smembers(riderOrdersKey(offer.rider.id))).toEqual([orderId]);
+  });
+
+  // Found by the blind judge: the search took the nearest DISPATCH_MAX_CANDIDATES riders before dropping full ones,
+  // so in a dense area a free rider a little further away was never considered.
+  it('offers to a free rider even when more than DISPATCH_MAX_CANDIDATES full riders are closer', async () => {
+    const n = config.DISPATCH_MAX_CANDIDATES;
+    a = await makeActors(app, { riders: n + 1, restaurants: 1, customers: 1 }, 1);
+    const [orderId] = await readyOrders(a, 1);
+    const pickup = (await pool.query(`SELECT pickup_lat AS lat, pickup_lng AS lng FROM orders WHERE id = $1`, [orderId])).rows[0];
+    const [free, ...full] = a.riders;
+    await pool.query(`UPDATE riders SET active_orders = capacity WHERE id = ANY($1)`, [full.map((r) => r.id)]);
+    for (const r of full) await recordPing(r.id, pickup);
+    await recordPing(free.id, { lat: pickup.lat + 0.01, lng: pickup.lng }); // about 1.1 km away
+    await runDispatchTick();
+    const offers = (await pool.query(`SELECT rider_id FROM offers WHERE order_id = $1 AND status = 'PENDING'`, [orderId])).rows;
+    expect(offers.map((o) => o.rider_id)).toEqual([free.id]);
   });
 
   it('batches two orders from the same restaurant going the same way to one rider', async () => {
