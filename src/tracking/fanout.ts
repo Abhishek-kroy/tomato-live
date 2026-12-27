@@ -30,3 +30,19 @@ export async function fanOutRiderLocation(riderId: string, at: Point): Promise<v
     if (eta) await publish(o.id, { type: 'eta', ...eta });
   }
 }
+
+/**
+ * Rebuilds every rider's "orders I carry" set from Postgres (the source of truth). The bundled Redis keeps
+ * nothing across a restart, so without this, riders assigned before a restart stop pushing live location.
+ * SADD is idempotent, so running it against a Redis that still has the sets is harmless. Returns the order count.
+ */
+export async function rebuildRiderOrderSets(): Promise<number> {
+  const r = await pool.query<{ id: string; rider_id: string }>(
+    `SELECT id, rider_id FROM orders WHERE rider_id IS NOT NULL AND status IN ('READY', 'PICKED_UP')`,
+  );
+  if (!r.rowCount) return 0;
+  const tx = redis.multi();
+  for (const o of r.rows) tx.sadd(riderOrdersKey(o.rider_id), o.id);
+  await tx.exec();
+  return r.rowCount;
+}

@@ -8,12 +8,15 @@ import { buildApp } from './app.js';
 import { routes } from './routes.js';
 import { startWorkers } from './workers.js';
 import { moduleLogger } from './logger.js';
+import { rebuildRiderOrderSets } from './tracking/fanout.js';
 
 const log = moduleLogger('main');
 
 async function main() {
   const applied = await migrate();
   log.info({ applied }, applied.length ? 'migrations applied' : 'migrations up to date');
+  const rebuilt = await rebuildRiderOrderSets();
+  log.info({ orders: rebuilt }, 'rider order sets rebuilt from Postgres');
   const stops: Array<() => Promise<void>> = [];
 
   if (config.PROCESS_ROLE !== 'api') stops.push(await startWorkers());

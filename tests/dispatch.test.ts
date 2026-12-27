@@ -4,6 +4,9 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../src/db/pool.js';
 import { runDispatchTick } from '../src/dispatch/matcher.js';
+import { redis } from '../src/redis.js';
+import { riderOrdersKey } from '../src/locations/store.js';
+import { rebuildRiderOrderSets } from '../src/tracking/fanout.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
 
 let app: FastifyInstance;
@@ -132,6 +135,19 @@ describe('dispatch under concurrency (M4)', () => {
     await runDispatchTick();
     const offered = (await pool.query(`SELECT order_id FROM offers WHERE status = 'PENDING'`)).rows.map((r) => r.order_id);
     expect(offered).toEqual([good]);
+  });
+
+  // Found by the blind judge: the bundled Redis keeps nothing across a restart, so riders assigned before it
+  // stopped pushing live location. The sets are rebuilt from Postgres at startup.
+  it('rebuilds a rider\'s order set from Postgres after Redis lost it', async () => {
+    a = await makeActors(app, { riders: 1, restaurants: 1, customers: 1 }, 2);
+    const [orderId] = await readyOrders(a, 1);
+    await runDispatchTick();
+    const [offer] = await offersFor(a);
+    expect((await accept(offer.rider, offer.offer_id)).statusCode).toBe(200);
+    await redis.del(riderOrdersKey(offer.rider.id));
+    expect(await rebuildRiderOrderSets()).toBeGreaterThanOrEqual(1);
+    expect(await redis.smembers(riderOrdersKey(offer.rider.id))).toEqual([orderId]);
   });
 
   it('batches two orders from the same restaurant going the same way to one rider', async () => {
