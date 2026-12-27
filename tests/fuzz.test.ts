@@ -154,6 +154,21 @@ describe('schema fuzzing: no bad value is a 500', () => {
     expect(res.json().error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
   });
 
+  it('public sign-up cannot make a rider with a large capacity', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { role: 'rider', name: 'Big', capacity: 10 } });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('a JSON body sent as text/plain gets 415, not 400', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID(), 'content-type': 'text/plain' },
+      payload: JSON.stringify({ restaurant_id: a.restaurants[0].id, items: [{ name: 'Dosa', quantity: 1, price: 10 }] }),
+    });
+    expect(res.statusCode).toBe(415);
+    expect(res.json().error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+  });
+
   it('a name with a bidi override is rejected', async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/orders',

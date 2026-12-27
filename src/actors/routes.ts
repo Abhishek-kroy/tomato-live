@@ -37,7 +37,8 @@ const MAX_PREP_TIME_SEC = 86400;
 const registerBody = z.discriminatedUnion('role', [
   z.object({ role: z.literal('customer'), name: text(100), address: pointSchema.optional() }),
   z.object({ role: z.literal('restaurant'), name: text(100), location: pointSchema, prep_time_sec: int(0, MAX_PREP_TIME_SEC).optional() }),
-  z.object({ role: z.literal('rider'), name: text(100), capacity: int(1, 10).optional() }),
+  // Public sign-up: capacity is capped, so one self-made account cannot grab many orders (found by the black-box breaker).
+  z.object({ role: z.literal('rider'), name: text(100), capacity: int(1, config.MAX_SELF_REGISTER_CAPACITY).optional() }),
 ]);
 
 export async function actorRoutes(app: FastifyInstance) {

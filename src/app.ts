@@ -21,6 +21,8 @@ export async function buildApp(routes: Route[]): Promise<FastifyInstance> {
     reply.status(404).send(errorBody('NOT_FOUND', `Route ${req.method} ${req.url} not found`)),
   );
 
+  // Bodies must be JSON: without Fastify's text/plain parser, a JSON body sent as text/plain gets 415, not 400.
+  app.removeContentTypeParser('text/plain');
   // The payment webhook signature covers the raw bytes, so keep them alongside the parsed JSON.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
     (req as { rawBody?: string }).rawBody = body as string;
