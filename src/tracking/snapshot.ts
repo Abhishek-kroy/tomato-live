@@ -14,7 +14,9 @@ export type Snapshot = {
 
 export async function snapshot(o: OrderRow): Promise<Snapshot> {
   const prep = await pool.query<{ prep_time_sec: number }>('SELECT prep_time_sec FROM restaurants WHERE id = $1', [o.restaurant_id]);
-  const riderAt = o.rider_id ? await getLocation(o.rider_id) : null;
+  // Once the order is closed the rider is no longer this customer's business: no location (found by the black-box breaker).
+  const closed = o.status === 'DELIVERED' || o.status === 'CANCELLED';
+  const riderAt = o.rider_id && !closed ? await getLocation(o.rider_id) : null;
   const eta = await computeEta({
     status: o.status,
     rider_id: o.rider_id,
