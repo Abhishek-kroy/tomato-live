@@ -16,6 +16,9 @@ const CLAIMS: Record<Status, RegExp> = {
 /** Words that tell the customer we have lost contact with the rider. */
 const RIDER_UNREACHABLE = /offline|lost (contact|touch)|not (been )?(heard|reachable|responding)|can(no|['’])t (reach|contact|see)|unable to (reach|contact)|no (recent )?(update|location|signal|contact)|unreachable|stopped (sharing|sending|updating)/i;
 
+/** Only clear claims of a lost rider: "no location available" on a closed order is not one. */
+const LOST_RIDER_CLAIM = /lost (contact|touch)|\boffline\b|unreachable|can(no|['’])t (reach|contact)|unable to (reach|contact)/i;
+
 export type GroundingResult = { ok: true } | { ok: false; reason: string };
 
 /**
@@ -35,7 +38,7 @@ export function checkGrounding(answer: string, status: Status, toolCalls: string
   if (/\b\d{1,2}:\d{2}\b/.test(answer)) return { ok: false, reason: 'gives a clock time' };
   if (delayReason === 'RIDER_OFFLINE' && !RIDER_UNREACHABLE.test(answer)) return { ok: false, reason: 'does not say the rider cannot be reached' };
   // And the other way round: claiming a lost rider when the data does not say so is an invented claim.
-  if (delayReason !== undefined && delayReason !== 'RIDER_OFFLINE' && RIDER_UNREACHABLE.test(answer)) return { ok: false, reason: 'claims the rider cannot be reached' };
+  if (delayReason !== undefined && delayReason !== 'RIDER_OFFLINE' && LOST_RIDER_CLAIM.test(answer)) return { ok: false, reason: 'claims the rider cannot be reached' };
   // "not delivered yet", "will be delivered", "won't be delivered" are not claims: drop those clauses first.
   // n't has no word boundary before it ("won't", "isn’t"), and models also use the curly apostrophe.
   const claims = answer.replace(/(\b(not|never|yet to|will|once|until|before|after|when|soon)\b|n['’]t\b)[^.,;!?]*/gi, '');
