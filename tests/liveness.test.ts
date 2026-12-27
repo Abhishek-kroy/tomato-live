@@ -9,6 +9,7 @@ import { runDispatchTick } from '../src/dispatch/matcher.js';
 import { orderChannel } from '../src/tracking/publish.js';
 import { delayFor } from '../src/support/tools.js';
 import { findOrder } from '../src/orders/service.js';
+import { snapshot } from '../src/tracking/snapshot.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
 
 let app: FastifyInstance;
@@ -132,6 +133,24 @@ describe('tracking on assignment', () => {
     await sub.quit();
     expect(events.map((e) => e.type)).toEqual(['status', 'eta']);
     expect(events[1].leg).toBe('to_restaurant');
+  });
+});
+
+describe('ETA after a release', () => {
+  it('does not count the released rider, who will never be offered the order again', async () => {
+    const a = await actors(1);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    await accept(a, offer.rider_id, offer.id);
+    await goSilent(offer.rider_id);
+    expect((await runDispatchTick()).released).toBe(1);
+    // The rider comes back: still online and near, but not eligible for this order.
+    const rider = a.riders[0];
+    const shop = (await pool.query(`SELECT lat, lng FROM restaurants WHERE id = $1`, [a.restaurants[0].id])).rows[0];
+    await app.inject({ method: 'POST', url: `/api/riders/${rider.id}/location`, headers: auth(rider.token), payload: { lat: shop.lat, lng: shop.lng } });
+    const s = await snapshot((await findOrder(pool, id))!);
+    expect(s.eta!.leg).toBe('waiting_for_rider');
   });
 });
 

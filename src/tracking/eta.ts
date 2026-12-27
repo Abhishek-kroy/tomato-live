@@ -40,6 +40,8 @@ export type EtaInput = {
   prepTimeSec: number;
   acceptedAt: Date | null;
   riderAt: Point | null;
+  /** Riders this order will not be offered to (released from it, or let its offer expire recently). */
+  excludeRiders?: string[];
   /** false for an unpaid order: it can't move until paid, so it gets no ETA. */
   paid?: boolean;
   now?: number;
@@ -48,8 +50,9 @@ export type EtaInput = {
 export type Eta = { eta_seconds: number; eta_at: string; leg: 'to_restaurant' | 'to_customer' | 'waiting' | 'waiting_for_rider' };
 
 /** Travel seconds of the nearest online rider with a free slot to p, or null if none is within the dispatch radius. */
-export async function nearestFreeRiderSec(p: Point): Promise<number | null> {
-  const near = await nearbyRiders(p, config.DISPATCH_RADIUS_KM); // all in range: the nearest ones may be full
+export async function nearestFreeRiderSec(p: Point, exclude: string[] = []): Promise<number | null> {
+  const skip = new Set(exclude);
+  const near = (await nearbyRiders(p, config.DISPATCH_RADIUS_KM)).filter((r) => !skip.has(r.riderId)); // all in range: the nearest ones may be full
   if (!near.length) return null;
   const free = await pool.query<{ id: string }>('SELECT id FROM riders WHERE id = ANY($1) AND active_orders < capacity', [near.map((r) => r.riderId)]);
   const freeIds = new Set(free.rows.map((r) => r.id));
@@ -80,7 +83,7 @@ export async function computeEta(o: EtaInput): Promise<Eta | null> {
     leg = 'to_restaurant';
   } else {
     // No rider yet: the assignment stage. The rider's trip to the restaurant overlaps the kitchen prep.
-    const toRestaurant = await nearestFreeRiderSec(o.pickup);
+    const toRestaurant = await nearestFreeRiderSec(o.pickup, o.excludeRiders);
     seconds = Math.max(prepLeft, toRestaurant ?? config.ETA_ASSIGN_WAIT_SEC) + lastLeg;
     leg = toRestaurant === null ? 'waiting_for_rider' : 'waiting';
   }
