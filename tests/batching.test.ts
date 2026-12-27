@@ -137,3 +137,29 @@ describe('surge-aware assignment', () => {
     expect(offers.every((o: { surge: boolean }) => o.surge)).toBe(true);
   });
 });
+
+describe('batching next to a nearer rider with one slot (judge round 6 layout)', () => {
+  it('two orders READY in the same tick go together to the 2-slot rider, not split', async () => {
+    const a = await actors(1); // the 2-slot rider, at the restaurant's area
+    const reg = (await app.inject({ method: 'POST', url: '/api/auth/register', payload: { role: 'rider', name: 'One slot', capacity: 1 } })).json();
+    const shop = (await pool.query(`SELECT lat, lng FROM restaurants WHERE id = $1`, [a.restaurants[0].id])).rows[0];
+    // The 1-slot rider stands right at the restaurant, nearer than anyone.
+    const ping = await app.inject({ method: 'POST', url: `/api/riders/${reg.id}/location`, headers: auth(reg.token), payload: { lat: shop.lat, lng: shop.lng } });
+    expect(ping.statusCode).toBe(202);
+
+    const o1 = (await placeOrder(app, a)).json();
+    const o2 = (await placeOrder(app, a)).json();
+    for (const o of [o1, o2]) {
+      await pay(app, o.id);
+      await setStatus(app, a.restaurants[0].token, o.id, 'ACCEPTED');
+    }
+    for (const o of [o1, o2]) await setStatus(app, a.restaurants[0].token, o.id, 'READY');
+    await runDispatchTick();
+
+    const [f1, f2] = [await offerOf(o1.id), await offerOf(o2.id)];
+    expect(f1.rider_id).toBe(a.riders[0].id);
+    expect(f2.rider_id).toBe(a.riders[0].id);
+    expect(f1.batch_id).not.toBeNull();
+    expect(f1.batch_id).toBe(f2.batch_id);
+  });
+});

@@ -119,6 +119,11 @@ order stays open to reassignment until pickup). After pickup nothing is released
 rider: the delay reason becomes `RIDER_OFFLINE` and ops can cancel. Redis keeps no data across a restart, so for
 `RIDER_RELEASE_GRACE_SEC` after a start the dispatcher releases nothing and gives riders time to ping again.
 
+**Batching is a choice, not a promise.** Two orders READY in the same tick are batched for a rider with two free
+slots, even when a nearer rider has only one (`tests/batching.test.ts`). An order READY a tick later joins the first
+order's rider only if that rider still has a free slot; otherwise it goes to the next nearest rider. Holding the
+first order back to wait for a possible second would slow every order, so the first order is never delayed.
+
 **Pickup timeout.** A rider who stays online but has not picked up within `RIDER_PICKUP_TIMEOUT_SEC` (20 min)
 of accepting is released the same way, so one rider account cannot hold orders for ever.
 
