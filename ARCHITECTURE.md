@@ -335,7 +335,7 @@ Error format everywhere: `{"error": {"code": "...", "message": "...", "details":
 | POST | `/api/orders` (`Idempotency-Key`) | customer |
 | GET | `/api/orders/:id` | owner, restaurant, assigned rider, admin |
 | POST | `/api/orders/:id/status` | per transition table |
-| GET | `/api/orders/:id/track` (SSE) | owner, admin |
+| GET | `/api/orders/:id/track` (SSE) | the order's customer, its restaurant, its assigned rider, admin |
 | POST | `/api/riders/:id/location` | that rider |
 | GET | `/api/riders/:id/offers` | that rider |
 | POST | `/api/riders/:id/offers/:offerId/accept` | that rider |
