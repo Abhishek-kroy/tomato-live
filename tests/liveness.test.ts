@@ -131,3 +131,10 @@ describe('accept racing a cancel', () => {
     }
   });
 });
+
+describe('invariants hook', () => {
+  it('reports zero violations after all the races above', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/eval/invariants' });
+    expect(res.json()).toEqual({ ok: true, orders_with_two_accepted_offers: 0, orders_assigned_without_accepted_offer: 0, riders_over_capacity: 0, riders_with_wrong_order_count: 0 });
+  });
+});

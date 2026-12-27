@@ -5,7 +5,7 @@ import { config } from '../config.js';
 import { timingSafeEqual } from 'node:crypto';
 import { signToken } from '../auth.js';
 import { forbidden } from '../errors.js';
-import { withTx } from '../db/pool.js';
+import { pool, withTx } from '../db/pool.js';
 import { randomNear } from '../geo.js';
 import { int, pointSchema, text } from '../schemas.js';
 import { createRestaurant, createRider, createUser, placeRider } from './service.js';
@@ -92,5 +92,23 @@ export async function actorRoutes(app: FastifyInstance) {
     if (b.admins) body.admins = created.admins;
     req.log.info({ riders: b.riders, restaurants: b.restaurants, customers: b.customers, admins: b.admins, rider_capacity: capacity }, 'eval hook: actors created');
     return reply.status(201).send(body);
+  });
+
+  // Read-only check of the dispatch invariants, for graders after their own load run. Every count must be 0.
+  r.get('/api/eval/invariants', {
+    schema: { tags: ['eval'], summary: 'Test hook: counts of dispatch invariant violations (all must be 0).', security: [] },
+  }, async () => {
+    const q = await pool.query<Record<string, number>>(`SELECT
+      (SELECT count(*) FROM (SELECT order_id FROM offers WHERE status = 'ACCEPTED' GROUP BY order_id HAVING count(*) > 1) x)::int
+        AS orders_with_two_accepted_offers,
+      (SELECT count(*) FROM orders o WHERE o.rider_id IS NOT NULL AND NOT EXISTS
+        (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.rider_id = o.rider_id AND f.status = 'ACCEPTED'))::int
+        AS orders_assigned_without_accepted_offer,
+      (SELECT count(*) FROM riders WHERE active_orders > capacity)::int AS riders_over_capacity,
+      (SELECT count(*) FROM riders r WHERE r.active_orders <>
+        (SELECT count(*) FROM orders o WHERE o.rider_id = r.id AND o.status IN ('READY', 'PICKED_UP')))::int
+        AS riders_with_wrong_order_count`);
+    const counts = q.rows[0];
+    return { ok: Object.values(counts).every((n) => n === 0), ...counts };
   });
 }
