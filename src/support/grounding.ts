@@ -34,6 +34,8 @@ export function checkGrounding(answer: string, status: Status, toolCalls: string
   if (!CLAIMS[status].test(stated)) return { ok: false, reason: `does not state the real status ${status}` };
   if (/\b\d{1,2}:\d{2}\b/.test(answer)) return { ok: false, reason: 'gives a clock time' };
   if (delayReason === 'RIDER_OFFLINE' && !RIDER_UNREACHABLE.test(answer)) return { ok: false, reason: 'does not say the rider cannot be reached' };
+  // And the other way round: claiming a lost rider when the data does not say so is an invented claim.
+  if (delayReason !== undefined && delayReason !== 'RIDER_OFFLINE' && RIDER_UNREACHABLE.test(answer)) return { ok: false, reason: 'claims the rider cannot be reached' };
   // "not delivered yet", "will be delivered", "won't be delivered" are not claims: drop those clauses first.
   // n't has no word boundary before it ("won't", "isn’t"), and models also use the curly apostrophe.
   const claims = answer.replace(/(\b(not|never|yet to|will|once|until|before|after|when|soon)\b|n['’]t\b)[^.,;!?]*/gi, '');

@@ -102,6 +102,8 @@ describe('grounding check on AI answers', () => {
     expect(checkGrounding(promise, 'PICKED_UP', tools, 'RIDER_OFFLINE').ok).toBe(false);
     expect(checkGrounding('Your order is picked up, but we lost contact with the rider; support has been alerted.', 'PICKED_UP', tools, 'RIDER_OFFLINE').ok).toBe(true);
     expect(checkGrounding(promise, 'PICKED_UP', tools, 'ON_TIME').ok).toBe(true);
+    // Real Groq answer on a cancelled order (black-box breaker): the lost rider was invented.
+    expect(checkGrounding('Your order has been cancelled. We’ve lost contact with the rider, so we can’t provide an arrival time.', 'CANCELLED', tools, 'CLOSED').ok).toBe(false);
   });
 });
 

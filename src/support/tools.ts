@@ -84,7 +84,8 @@ export async function runTool(actor: Actor, name: string, args: Record<string, u
       paid: o.paid,
       rider_assigned: !!o.rider_id,
       // false when an assigned rider has stopped sending locations: then there is no ETA to give.
-      rider_reachable: o.rider_id ? s.rider_location !== null : null,
+      // Only for an open order: a closed order hides the rider's location, which must not read as "lost".
+      rider_reachable: o.rider_id && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' ? s.rider_location !== null : null,
       eta_minutes: s.eta && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' ? Math.max(1, Math.round(s.eta.eta_seconds / 60)) : null,
       eta_leg: s.eta?.leg ?? null,
       minutes_since_placed: minutesSince(o.created_at),
