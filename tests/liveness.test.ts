@@ -138,3 +138,20 @@ describe('invariants hook', () => {
     expect(res.json()).toEqual({ ok: true, orders_with_two_accepted_offers: 0, orders_assigned_without_accepted_offer: 0, riders_over_capacity: 0, riders_with_wrong_order_count: 0 });
   });
 });
+
+describe('service-level timeouts', () => {
+  it('cancels a READY order no rider took, and an order never paid, after their timeouts', async () => {
+    const solo = (await app.inject({ method: 'POST', url: '/api/eval/actors', payload: { riders: 0, restaurants: 1, customers: 1, near: { lat: -50, lng: 10 } } })).json() as Actors;
+    const unassigned = await readyOrder(solo);
+    const unpaid = (await placeOrder(app, solo)).json().id;
+    const fresh = (await placeOrder(app, solo)).json().id;
+    await pool.query(`UPDATE orders SET ready_at = now() - interval '31 minutes' WHERE id = $1`, [unassigned]);
+    await pool.query(`UPDATE orders SET created_at = now() - interval '61 minutes' WHERE id = $1`, [unpaid]);
+
+    const tick = await runDispatchTick();
+    expect(tick.autoCancelled).toBe(2);
+    expect((await findOrder(pool, unassigned))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: no rider accepted within 1800 s' });
+    expect((await findOrder(pool, unpaid))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: not paid within 3600 s' });
+    expect((await findOrder(pool, fresh))!.status).toBe('PLACED');
+  });
+});

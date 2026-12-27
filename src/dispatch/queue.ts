@@ -29,7 +29,7 @@ export async function startDispatchWorker(): Promise<() => Promise<void>> {
       const result = await runDispatchTick();
       const data = { job: job.name, ...result, ms: Date.now() - started };
       // Ticks run every second; log at info only when something happened, so idle ticks don't flood the log.
-      if (result.offered || result.expired || result.released) log.info(data, 'dispatch tick');
+      if (result.offered || result.expired || result.released || result.autoCancelled) log.info(data, 'dispatch tick');
       else if (result.pending) log.debug(data, 'dispatch tick: orders waiting, no rider offered');
       return result;
     },

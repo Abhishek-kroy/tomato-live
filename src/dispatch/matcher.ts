@@ -17,7 +17,7 @@ import { nearbyRiders, type NearbyRider } from '../locations/store.js';
 import { travelSec } from '../tracking/eta.js';
 import { hungarian, INFEASIBLE } from './hungarian.js';
 import { moduleLogger } from '../logger.js';
-import { releaseOfflineRiders } from './release.js';
+import { cancelStaleOrders, releaseOfflineRiders } from './release.js';
 
 const log = moduleLogger('dispatch');
 
@@ -27,7 +27,7 @@ type RiderSlot = { riderId: string; freeSlots: number };
 
 const MAX_ORDERS_PER_TICK = 1000;
 
-export type TickResult = { expired: number; released: number; pending: number; offered: number };
+export type TickResult = { expired: number; released: number; autoCancelled: number; pending: number; offered: number };
 
 export async function runDispatchTick(): Promise<TickResult> {
   const expired = await pool.query(
@@ -35,9 +35,10 @@ export async function runDispatchTick(): Promise<TickResult> {
   );
 
   const released = await releaseOfflineRiders();
+  const autoCancelled = await cancelStaleOrders();
 
   const all = await loadDispatchableOrders();
-  if (all.length === 0) return { expired: expired.rowCount ?? 0, released, pending: 0, offered: 0 };
+  if (all.length === 0) return { expired: expired.rowCount ?? 0, released, autoCancelled, pending: 0, offered: 0 };
 
   let offered = 0;
   let orders = all;
@@ -58,7 +59,7 @@ export async function runDispatchTick(): Promise<TickResult> {
   for (const group of partition(batches)) {
     offered += await assignGroup(group, candidates, slots);
   }
-  return { expired: expired.rowCount ?? 0, released, pending: all.length, offered };
+  return { expired: expired.rowCount ?? 0, released, autoCancelled, pending: all.length, offered };
 }
 
 async function loadDispatchableOrders(): Promise<ReadyOrder[]> {

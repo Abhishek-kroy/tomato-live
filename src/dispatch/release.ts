@@ -6,7 +6,9 @@ import { config } from '../config.js';
 import { pool, withTx } from '../db/pool.js';
 import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
-import { logEvent, releaseRider, type OrderRow } from '../orders/service.js';
+import { changeStatus, logEvent, releaseRider, type OrderRow } from '../orders/service.js';
+import type { Actor } from '../auth.js';
+import { AppError } from '../errors.js';
 import { notifyOrderChanged } from '../tracking/notify.js';
 import { moduleLogger } from '../logger.js';
 
@@ -49,4 +51,37 @@ export async function releaseOfflineRiders(now = Date.now()): Promise<number> {
     log.warn({ order_id: id, rider_id, offline_after_sec: config.RIDER_OFFLINE_AFTER_SEC }, 'assigned rider went offline before pickup; order released for dispatch');
   }
   return released;
+}
+
+// Ops acting as the system: the nil UUID marks these cancels in the order's audit trail.
+const SYSTEM: Actor = { id: '00000000-0000-0000-0000-000000000000', role: 'admin' };
+
+/**
+ * Service-level timeouts, so an order nobody can complete does not stay open for ever:
+ *   READY with no rider for UNASSIGNED_CANCEL_AFTER_SEC -> cancelled (no rider took it)
+ *   PLACED and unpaid for UNPAID_CANCEL_AFTER_SEC      -> cancelled (like a payment session expiring)
+ * 0 turns a rule off. Picked-up orders are never auto-cancelled: the food is with a rider (ops decide).
+ */
+export async function cancelStaleOrders(): Promise<number> {
+  const r = await pool.query<{ id: string; why: string }>(
+    `SELECT id, 'no rider accepted within ' || $1::int || ' s' AS why FROM orders
+      WHERE $1::int > 0 AND status = 'READY' AND rider_id IS NULL AND ready_at < now() - make_interval(secs => $1::int)
+     UNION ALL
+     SELECT id, 'not paid within ' || $2::int || ' s' FROM orders
+      WHERE $2::int > 0 AND status = 'PLACED' AND NOT paid AND created_at < now() - make_interval(secs => $2::int)
+     LIMIT 50`,
+    [config.UNASSIGNED_CANCEL_AFTER_SEC, config.UNPAID_CANCEL_AFTER_SEC],
+  );
+  let cancelled = 0;
+  for (const { id, why } of r.rows) {
+    try {
+      await changeStatus(SYSTEM, id, 'CANCELLED', `auto-cancelled: ${why}`);
+      cancelled++;
+    } catch (err) {
+      // A rider accepted or payment arrived meanwhile: the guarded update lost, which is fine.
+      if (!(err instanceof AppError)) throw err;
+    }
+  }
+  if (cancelled) log.warn({ count: cancelled }, 'stale orders auto-cancelled');
+  return cancelled;
 }

@@ -48,6 +48,9 @@ const schema = z.object({
   OFFER_RETRY_AFTER_SEC: int.min(0).default(120),
   // After a start, wait this long before releasing orders of riders who look offline (Redis starts empty).
   RIDER_RELEASE_GRACE_SEC: int.min(0).default(60),
+  // Service-level timeouts (0 = off): a READY order no rider takes, and an order never paid, are cancelled.
+  UNASSIGNED_CANCEL_AFTER_SEC: int.min(0).default(1800),
+  UNPAID_CANCEL_AFTER_SEC: int.min(0).default(3600),
   DISPATCH_PARTITION_H3_RES: int.min(0).max(15).default(0),
   OUTBOX_POLL_MS: int.positive().default(200),
   OUTBOX_BATCH_SIZE: int.positive().default(100),
@@ -76,6 +79,8 @@ const schema = z.object({
   RATE_LIMIT_ENABLED: bool.default(true),
   RATE_LIMIT_MAX: int.positive().default(600),
   RATE_LIMIT_WINDOW_MS: int.positive().default(60000),
+  // Per user, per window, for POST /api/support/ask (each question may cost an LLM call).
+  SUPPORT_RATE_LIMIT_MAX: int.positive().default(20),
 
   DELAY_PAYMENT_PENDING_SEC: int.positive().default(300),
   DELAY_RESTAURANT_SLOW_SEC: int.positive().default(1200),
