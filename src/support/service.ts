@@ -41,8 +41,9 @@ export async function fallbackAnswer(o: OrderRow, intent: Intent): Promise<strin
   const s = await snapshot(o);
   const mins = s.eta ? Math.max(1, Math.round(s.eta.eta_seconds / 60)) : null;
   const where = `Your order is ${STATUS_WORDS[o.status]}${mins && o.status !== 'DELIVERED' ? `, expected in about ${mins} min` : ''}.`;
-  if (intent !== 'why_late') return where;
   const d = await delayFor(o);
+  // A lost rider is news for "where is my order?" too, not only for "why is it late?".
+  if (intent !== 'why_late') return d.reason === 'RIDER_OFFLINE' ? `${d.explanation} ${where}` : where;
   return d.reason === 'ON_TIME' ? `${where} It is not running late.` : `${d.explanation} ${where}`;
 }
 
@@ -61,7 +62,7 @@ export async function ask(actor: Actor, question: string, orderId?: string) {
   for (const provider of [askGemini, askGroq]) {
     const answer = await provider(prompt, tools);
     if (!answer) continue;
-    const grounded = checkGrounding(answer.text, order.status, answer.toolCalls);
+    const grounded = checkGrounding(answer.text, order.status, answer.toolCalls, delay.reason);
     if (grounded.ok) {
       ai = answer;
       break;

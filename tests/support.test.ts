@@ -96,6 +96,13 @@ describe('grounding check on AI answers', () => {
   it('rejects an answer that used no tool', () => {
     expect(checkGrounding('Your order is delivered.', 'DELIVERED', [])).toEqual({ ok: false, reason: 'no tool call' });
   });
+
+  it('with a lost rider, an answer that promises a time without saying so is rejected', () => {
+    const promise = 'Your order has been picked up and is on its way to you! It should arrive in about 5 minutes.';
+    expect(checkGrounding(promise, 'PICKED_UP', tools, 'RIDER_OFFLINE').ok).toBe(false);
+    expect(checkGrounding('Your order is picked up, but we lost contact with the rider; support has been alerted.', 'PICKED_UP', tools, 'RIDER_OFFLINE').ok).toBe(true);
+    expect(checkGrounding(promise, 'PICKED_UP', tools, 'ON_TIME').ok).toBe(true);
+  });
 });
 
 describe('POST /api/support/ask (M7), no Gemini keys -> grounded fallback', () => {

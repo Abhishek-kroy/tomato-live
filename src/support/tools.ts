@@ -83,6 +83,8 @@ export async function runTool(actor: Actor, name: string, args: Record<string, u
       status_meaning: STATUS_WORDS[o.status],
       paid: o.paid,
       rider_assigned: !!o.rider_id,
+      // false when an assigned rider has stopped sending locations: then there is no ETA to give.
+      rider_reachable: o.rider_id ? s.rider_location !== null : null,
       eta_minutes: s.eta && o.status !== 'DELIVERED' && o.status !== 'CANCELLED' ? Math.max(1, Math.round(s.eta.eta_seconds / 60)) : null,
       eta_leg: s.eta?.leg ?? null,
       minutes_since_placed: minutesSince(o.created_at),
@@ -91,6 +93,7 @@ export async function runTool(actor: Actor, name: string, args: Record<string, u
   }
   if (name === 'get_rider_location') {
     if (!o.rider_id) return { rider_assigned: false };
+    if (o.status === 'DELIVERED' || o.status === 'CANCELLED') return { rider_assigned: false, order_closed: true };
     const at = await getLocation(o.rider_id);
     if (!at) return { rider_assigned: true, location_known: false };
     return {

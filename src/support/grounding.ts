@@ -13,6 +13,9 @@ const CLAIMS: Record<Status, RegExp> = {
   CANCELLED: /\bcancel(l)?ed\b/i,
 };
 
+/** Words that tell the customer we have lost contact with the rider. */
+const RIDER_UNREACHABLE = /offline|lost (contact|touch)|not (been )?(heard|reachable|responding)|can(no|['’])t (reach|contact|see)|unable to (reach|contact)|no (recent )?(update|location|signal|contact)|unreachable|stopped (sharing|sending|updating)/i;
+
 export type GroundingResult = { ok: true } | { ok: false; reason: string };
 
 /**
@@ -21,14 +24,16 @@ export type GroundingResult = { ok: true } | { ok: false; reason: string };
  *  2. the answer names the real status;
  *  3. it does not claim a terminal status (delivered / cancelled) the order is not in:
  *     those are the claims that would hurt a customer most if wrong;
- *  4. no clock times: tools give minutes, and a clock time would be in the server's time zone, not the customer's.
+ *  4. no clock times: tools give minutes, and a clock time would be in the server's time zone, not the customer's;
+ *  5. if the rider can't be reached (delay reason RIDER_OFFLINE), the answer says so instead of promising a time.
  */
-export function checkGrounding(answer: string, status: Status, toolCalls: string[]): GroundingResult {
+export function checkGrounding(answer: string, status: Status, toolCalls: string[], delayReason?: string): GroundingResult {
   if (!toolCalls.length) return { ok: false, reason: 'no tool call' };
   // "not ready yet" does not state READY: drop negated clauses before looking for the real status.
   const stated = answer.replace(/(\b(not|never)\b|n['’]t\b)[^.,;!?]*/gi, '');
   if (!CLAIMS[status].test(stated)) return { ok: false, reason: `does not state the real status ${status}` };
   if (/\b\d{1,2}:\d{2}\b/.test(answer)) return { ok: false, reason: 'gives a clock time' };
+  if (delayReason === 'RIDER_OFFLINE' && !RIDER_UNREACHABLE.test(answer)) return { ok: false, reason: 'does not say the rider cannot be reached' };
   // "not delivered yet", "will be delivered", "won't be delivered" are not claims: drop those clauses first.
   // n't has no word boundary before it ("won't", "isn’t"), and models also use the curly apostrophe.
   const claims = answer.replace(/(\b(not|never|yet to|will|once|until|before|after|when|soon)\b|n['’]t\b)[^.,;!?]*/gi, '');
