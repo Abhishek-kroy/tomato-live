@@ -12,8 +12,8 @@ const log = moduleLogger('offers');
 
 export async function listOffers(actor: Actor, riderId: string) {
   assertSelf(actor, riderId);
-  const r = await pool.query<{ offer_id: string; order_id: string; batch_id: string | null; expires_at: Date; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number }>(
-    `SELECT f.id AS offer_id, f.order_id, f.batch_id, f.expires_at, o.pickup_lat, o.pickup_lng, o.dropoff_lat, o.dropoff_lng
+  const r = await pool.query<{ offer_id: string; order_id: string; batch_id: string | null; surge: boolean; expires_at: Date; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number }>(
+    `SELECT f.id AS offer_id, f.order_id, f.batch_id, f.surge, f.expires_at, o.pickup_lat, o.pickup_lng, o.dropoff_lat, o.dropoff_lng
        FROM offers f JOIN orders o ON o.id = f.order_id
       WHERE f.rider_id = $1 AND f.status = 'PENDING' AND f.expires_at > now()
       ORDER BY f.created_at`,
@@ -24,6 +24,7 @@ export async function listOffers(actor: Actor, riderId: string) {
       offer_id: o.offer_id,
       order_id: o.order_id,
       batch_id: o.batch_id,
+      surge: o.surge,
       expires_at: o.expires_at,
       pickup: { lat: o.pickup_lat, lng: o.pickup_lng },
       dropoff: { lat: o.dropoff_lat, lng: o.dropoff_lng },

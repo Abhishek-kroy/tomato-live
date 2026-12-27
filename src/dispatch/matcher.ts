@@ -295,10 +295,10 @@ async function createOffers(batch: Batch, riderId: string): Promise<number> {
   for (const o of batch.orders) {
     // ON CONFLICT: the partial unique index allows one PENDING offer per order, so a racing tick can't double-offer.
     const r = await pool.query(
-      `INSERT INTO offers (order_id, rider_id, batch_id, status, expires_at)
-       VALUES ($1, $2, $3, 'PENDING', now() + make_interval(secs => $4))
+      `INSERT INTO offers (order_id, rider_id, batch_id, surge, status, expires_at)
+       VALUES ($1, $2, $3, $4, 'PENDING', now() + make_interval(secs => $5))
        ON CONFLICT DO NOTHING`,
-      [o.id, riderId, batchId, config.OFFER_TTL_SEC],
+      [o.id, riderId, batchId, batch.surge, config.OFFER_TTL_SEC],
     );
     created += r.rowCount ?? 0;
   }

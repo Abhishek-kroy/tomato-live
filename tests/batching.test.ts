@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pool } from '../src/db/pool.js';
+import { config } from '../src/config.js';
 import { runDispatchTick } from '../src/dispatch/matcher.js';
 import { auth, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
 
@@ -116,5 +117,23 @@ describe('sequential batching', () => {
     await runDispatchTick();
     expect((await offerOf(first)).batch_id).toBeNull();
     expect(await offerOf(second)).toBeUndefined(); // no slot: it waits
+  });
+});
+
+describe('surge-aware assignment', () => {
+  it('widens the radius where orders outnumber riders, and marks the offer surge: true', async () => {
+    const a = await actors(1);
+    const rider = a.riders[0];
+    const restaurant = (await pool.query(`SELECT lat, lng FROM restaurants WHERE id = $1`, [a.restaurants[0].id])).rows[0];
+    // The only rider is just outside the normal radius (1° of latitude is about 111 km).
+    const far = { lat: restaurant.lat + (config.DISPATCH_RADIUS_KM * 1.2) / 111, lng: restaurant.lng };
+    expect((await app.inject({ method: 'POST', url: `/api/riders/${rider.id}/location`, headers: auth(rider.token), payload: far })).statusCode).toBe(202);
+
+    const first = await readyOrder(a);
+    const second = await readyOrder(a); // 2 orders, 0 riders in the cell: demand/supply above the threshold
+    await runDispatchTick();
+    const offers = (await app.inject({ method: 'GET', url: `/api/riders/${rider.id}/offers`, headers: auth(rider.token) })).json().offers;
+    expect(offers.map((o: { order_id: string }) => o.order_id).sort()).toEqual([first, second].sort());
+    expect(offers.every((o: { surge: boolean }) => o.surge)).toBe(true);
   });
 });
