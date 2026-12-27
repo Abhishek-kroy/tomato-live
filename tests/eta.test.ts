@@ -48,9 +48,7 @@ describe('ETA edge cases (round 3 findings)', () => {
     expect(await computeEta({ status: 'PLACED', rider_id: null, pickup, dropoff, prepTimeSec: 600, acceptedAt: null, riderAt: null, paid: false })).toBeNull();
   });
 
-  it('estimates a picked-up order from the restaurant when the rider location is unknown', async () => {
-    const e = (await computeEta({ status: 'PICKED_UP', rider_id: a.riders[0].id, pickup, dropoff, prepTimeSec: 0, acceptedAt: null, riderAt: null }))!;
-    expect(e.leg).toBe('to_customer');
-    expect(e.eta_seconds).toBe(Math.round(lastLeg + config.ETA_BUFFER_SEC));
+  it('gives no ETA for a picked-up order whose rider cannot be seen', async () => {
+    expect(await computeEta({ status: 'PICKED_UP', rider_id: a.riders[0].id, pickup, dropoff, prepTimeSec: 0, acceptedAt: null, riderAt: null })).toBeNull();
   });
 });
