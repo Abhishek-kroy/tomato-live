@@ -43,7 +43,8 @@ Every setting is an environment variable, validated at startup; the full list wi
 | `DATABASE_URL`, `REDIS_URL` | Postgres and Redis |
 | `JWT_SECRET` | Signs tokens (16+ characters) |
 | `WEBHOOK_SECRET` | Payment webhook secret (`whsec_aiopen_r2_test` for the graders' tests) |
-| `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` |
+| `EVAL_HOOKS_ENABLED` | `true` turns on `POST /api/eval/actors` (riders, restaurants, customers) |
+| `EVAL_ADMIN_SECRET` | Optional. The hook also creates admins, but only for a caller sending this value in `X-Eval-Admin-Secret`; unset, it never does (an admin can read and cancel every order) |
 | `OFFER_TTL_SEC`, `OFFER_RETRY_AFTER_SEC` | A rider has 30 s to accept; a rider who let an order's offer expire is skipped for it for 120 s, then retried, so no order is stranded |
 | `IDEMPOTENCY_TTL_HOURS`, `IDEMPOTENCY_REAP_MS` | An order key is remembered for 24 h; expired keys are deleted every hour |
 | `GEMINI_API_KEYS`, `GEMINI_MODEL` | Gemini keys (comma-separated) and model, default `gemini-3.5-flash-lite` |
@@ -53,7 +54,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 101 tests against real Postgres + Redis
+npm test                    # 113 tests against real Postgres + Redis
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
@@ -112,7 +113,7 @@ also works. The stream sends:
 | `snapshot` | on connect: `status`, `rider_id`, `rider_location`, `eta` |
 | `status` | every status change, including rider assignment |
 | `location` | each rider ping: `lat`, `lng` |
-| `eta` | after each ping: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`) |
+| `eta` | after each ping and each status change: `eta_seconds`, `eta_at`, `leg` (`waiting_for_rider` / `waiting` / `to_restaurant` / `to_customer`) |
 
 A `: heartbeat` comment every 15 s keeps proxies from closing the stream; it closes after `DELIVERED` or `CANCELLED`.
 
@@ -129,8 +130,11 @@ Common codes: `VALIDATION_ERROR` / `IDEMPOTENCY_KEY_MISSING` 400, `UNAUTHORIZED`
 ## Deploy (Render + Neon, all free tiers)
 
 The live app is one Docker container on Render (Frankfurt) with Postgres on Neon (Frankfurt, same region).
-Redis runs inside the container (`docker-start.sh` starts it when `REDIS_URL` is unset): it holds only hot
-state (rider locations, the queue, pub/sub), which Postgres does not depend on for correctness.
+Redis runs inside the container (`docker-start.sh` starts it when `REDIS_URL` is unset) and keeps nothing
+across a restart. It holds only hot state: rider locations (riders ping every 5 s, so they come back within
+seconds), the queue (the 1 s tick re-reads every dispatchable order from Postgres, so no job is lost), pub/sub,
+the ETA corrections (they start learning again), and each rider's set of carried orders, which is rebuilt from
+Postgres at startup. Dispatch correctness depends only on Postgres.
 
 1. **Neon:** create a project in AWS Europe Central 1 (Frankfurt) and copy the **direct** connection string
    (connection pooling off; the app keeps its own pool and runs migrations at startup).

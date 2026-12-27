@@ -77,6 +77,11 @@ overdue offers, so the 30-second timeout needs no separate timer jobs.
 **Code:** `src/dispatch/matcher.ts` (the tick), `src/dispatch/hungarian.ts` (solver), `src/dispatch/offers.ts`
 (accept transaction), `src/dispatch/queue.ts` (queue and worker).
 
+**Candidates.** For each batch, GEOSEARCH returns every online rider inside `DISPATCH_RADIUS_KM`; riders with no
+free slot are dropped and the nearest `DISPATCH_MAX_CANDIDATES` free ones enter the cost matrix. Filtering
+before the cap matters: in a dense area the nearest 50 riders may all be full. (Per the Redis docs, GEOSEARCH
+without `ANY` already does work for every match in the area, so searching without `COUNT` costs little more.)
+
 **Simplified.** Cost = travel time from a physics estimate, not an ML score. One city, so one matrix per tick
 (the brief's 300 orders × 100 riders is small for an O(n³) Hungarian solve). Partitioning by H3 cell is
 supported by config (`DISPATCH_PARTITION_H3_RES`) but off by default.
@@ -201,6 +206,9 @@ base     = haversine(a, b) × ROUTE_CIRCUITY_FACTOR / CITY_SPEED_KMPH
 residual = per-H3-cell running average of (actual − predicted) leg time, weight ETA_RESIDUAL_ALPHA
 eta      = base + residual + (not yet ready ? remaining prep : 0) + ETA_BUFFER_SEC
 ```
+
+A fresh `eta` event is sent after every rider ping and every status change. An unpaid order has no ETA (it
+cannot move until paid); a picked-up order whose rider location is not known yet is estimated from the restaurant.
 
 **Simplified:** no road graph or neural model; the residual is an exponentially weighted moving average
 learned from completed legs.
