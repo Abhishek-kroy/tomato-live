@@ -35,7 +35,19 @@ export async function trackingRoutes(app: FastifyInstance) {
     },
   }, async (req, reply) => {
     const order = await getOrderFor(req.actor!, req.params.id);
-    const initial = await snapshot(order);
+
+    // Subscribe first, then read the snapshot: an event published while the snapshot is being read is
+    // held and sent right after it, instead of being lost in the gap.
+    const early: string[] = [];
+    let deliver: ((message: string) => void) | undefined;
+    const stop = await listen(order.id, (message) => (deliver ? deliver(message) : early.push(message)));
+    let initial: Awaited<ReturnType<typeof snapshot>>;
+    try {
+      initial = await snapshot(order);
+    } catch (err) {
+      await stop();
+      throw err;
+    }
 
     reply.hijack();
     const res = reply.raw;
@@ -47,17 +59,22 @@ export async function trackingRoutes(app: FastifyInstance) {
     });
     const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     send('snapshot', initial);
-    if (TERMINAL.has(initial.status)) return res.end();
+    if (TERMINAL.has(initial.status)) {
+      void stop();
+      return res.end();
+    }
     const openedAt = Date.now();
     req.log.info({ order_id: order.id, role: req.actor!.role }, 'tracking stream opened');
 
     let closed = false;
     const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), config.SSE_HEARTBEAT_MS);
-    const stop = await listen(order.id, (message) => {
+    deliver = (message) => {
+      if (closed) return;
       const event = JSON.parse(message) as { type: string; status?: string };
       send(event.type, event);
       if (event.type === 'status' && event.status && TERMINAL.has(event.status)) close();
-    });
+    };
+    early.forEach(deliver);
     function close() {
       if (closed) return;
       closed = true;
