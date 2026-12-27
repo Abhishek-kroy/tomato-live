@@ -6,13 +6,14 @@ import { recordPing } from '../locations/store.js';
 import { acceptOffer, listOffers } from '../dispatch/offers.js';
 import { toOrderJson } from '../orders/service.js';
 import { fanOutRiderLocation } from '../tracking/fanout.js';
+import { pointSchema } from '../schemas.js';
 
 const pingBody = z.preprocess(
   (raw) => {
     const b = (raw ?? {}) as Record<string, unknown>;
     return { lat: b.lat ?? b.latitude, lng: b.lng ?? b.longitude ?? b.lon };
   },
-  z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }),
+  pointSchema,
 );
 
 const riderParam = z.object({ id: z.uuid() });

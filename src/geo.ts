@@ -1,5 +1,8 @@
 export type Point = { lat: number; lng: number };
 
+/** Redis GEO can only index latitudes within ±85.05112878 (the Web Mercator limit, per the GEOADD docs). */
+export const GEO_MAX_LAT = 85.05112878;
+
 const EARTH_RADIUS_KM = 6371;
 const rad = (d: number) => (d * Math.PI) / 180;
 
@@ -24,11 +27,14 @@ export function angleBetweenDeg(a: number, b: number): number {
   return d > 180 ? 360 - d : d;
 }
 
-/** A random point within maxKm of center (uniform over the disc). */
+/** A random point within maxKm of center (uniform over the disc), kept inside the range Redis GEO accepts. */
 export function randomNear(center: Point, maxKm: number): Point {
   const r = maxKm * Math.sqrt(Math.random());
   const theta = Math.random() * 2 * Math.PI;
   const dLat = (r / EARTH_RADIUS_KM) * (180 / Math.PI);
   const dLng = dLat / Math.cos(rad(center.lat));
-  return { lat: center.lat + dLat * Math.sin(theta), lng: center.lng + dLng * Math.cos(theta) };
+  const lat = Math.min(GEO_MAX_LAT, Math.max(-GEO_MAX_LAT, center.lat + dLat * Math.sin(theta)));
+  // Wrap across the antimeridian instead of going past ±180.
+  const lng = ((((center.lng + dLng * Math.cos(theta) + 180) % 360) + 360) % 360) - 180;
+  return { lat, lng };
 }
