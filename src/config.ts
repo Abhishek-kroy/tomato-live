@@ -28,6 +28,7 @@ const schema = z.object({
   WEBHOOK_TOLERANCE_SEC: int.positive().default(300),
 
   IDEMPOTENCY_TTL_HOURS: int.positive().default(24),
+  IDEMPOTENCY_REAP_MS: int.positive().default(3600000),
 
   RIDER_OFFLINE_AFTER_SEC: int.positive().default(60),
   // Most riders one offline sweep removes; keeps each atomic Redis script short (scripts block Redis while they run).

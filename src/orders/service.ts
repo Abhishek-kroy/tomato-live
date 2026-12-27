@@ -8,6 +8,7 @@ import { publish } from '../tracking/publish.js';
 import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
 import type { Point } from '../geo.js';
+import { config } from '../config.js';
 import { learnResidual, travelSec } from '../tracking/eta.js';
 import { findTransition, STATUS_TIMESTAMP, type Status } from './stateMachine.js';
 import { moduleLogger } from '../logger.js';
@@ -112,6 +113,11 @@ const hashRequest = (body: NewOrder) => createHash('sha256').update(JSON.stringi
 export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey: string) {
   return withTx(async (c) => {
     const requestHash = hashRequest(body);
+    // An expired key is forgotten even if the reaper has not run yet, so expiry is exact.
+    await c.query(
+      `DELETE FROM idempotency_keys WHERE customer_id = $1 AND key = $2 AND created_at < now() - make_interval(hours => $3)`,
+      [actor.id, idempotencyKey, config.IDEMPOTENCY_TTL_HOURS],
+    );
     const ins = await c.query(
       `INSERT INTO idempotency_keys (customer_id, key, request_hash) VALUES ($1, $2, $3)
        ON CONFLICT (customer_id, key) DO NOTHING`,
@@ -154,6 +160,21 @@ export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey: 
     log.info({ order_id: order.id, customer_id: actor.id, restaurant_id: body.restaurant_id, total, items: body.items.length }, 'order created');
     return { order, replayed: false };
   });
+}
+
+/** Deletes idempotency keys older than IDEMPOTENCY_TTL_HOURS, so the table doesn't grow forever. Returns how many. */
+export async function reapIdempotencyKeys(): Promise<number> {
+  const r = await pool.query(`DELETE FROM idempotency_keys WHERE created_at < now() - make_interval(hours => $1)`, [config.IDEMPOTENCY_TTL_HOURS]);
+  return r.rowCount ?? 0;
+}
+
+export function startIdempotencyReaper(): () => Promise<void> {
+  const timer = setInterval(() => {
+    reapIdempotencyKeys()
+      .then((n) => n && log.info({ count: n }, 'expired idempotency keys deleted'))
+      .catch((err) => log.error({ err: (err as Error).message }, 'idempotency key reaper failed'));
+  }, config.IDEMPOTENCY_REAP_MS);
+  return async () => clearInterval(timer);
 }
 
 // ---------- Status changes ----------

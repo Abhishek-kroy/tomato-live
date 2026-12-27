@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { config } from '../src/config.js';
+import { pool } from '../src/db/pool.js';
+import { reapIdempotencyKeys } from '../src/orders/service.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, signedWebhook, teardown, type Actors } from './helpers.js';
 
 let app: FastifyInstance;
@@ -203,5 +206,30 @@ describe('other input limits (black-box findings, round 2)', () => {
     const res = await app.inject({ method: 'POST', url: '/api/auth/register', headers: { 'content-type': 'application/json' }, payload: JSON.stringify({ role: 'customer', name: 'x'.repeat(2_000_000) }) });
     expect(res.statusCode).toBe(413);
     expect(res.json().error.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+});
+
+describe('idempotency key expiry (IDEMPOTENCY_TTL_HOURS)', () => {
+  const age = (key: string, hours: number) =>
+    pool.query(`UPDATE idempotency_keys SET created_at = now() - make_interval(hours => $1) WHERE key = $2`, [hours, key]);
+
+  it('a key older than the TTL creates a new order; a fresh one still replays', async () => {
+    const key = randomUUID();
+    const first = (await placeOrder(app, a, { key })).json();
+    expect((await placeOrder(app, a, { key })).json().id).toBe(first.id);
+    await age(key, config.IDEMPOTENCY_TTL_HOURS + 1);
+    const again = await placeOrder(app, a, { key });
+    expect(again.statusCode).toBe(201);
+    expect(again.json().id).not.toBe(first.id);
+  });
+
+  it('the reaper deletes only expired keys', async () => {
+    const [oldKey, newKey] = [randomUUID(), randomUUID()];
+    await placeOrder(app, a, { key: oldKey });
+    await placeOrder(app, a, { key: newKey });
+    await age(oldKey, config.IDEMPOTENCY_TTL_HOURS + 1);
+    expect(await reapIdempotencyKeys()).toBeGreaterThanOrEqual(1);
+    const left = (await pool.query(`SELECT key FROM idempotency_keys WHERE key = ANY($1)`, [[oldKey, newKey]])).rows.map((r) => r.key);
+    expect(left).toEqual([newKey]);
   });
 });
