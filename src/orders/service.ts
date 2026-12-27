@@ -6,7 +6,7 @@ import { pool, withTx, type Db } from '../db/pool.js';
 import { addToOutbox } from '../outbox/outbox.js';
 import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
-import type { Point } from '../geo.js';
+import { haversineKm, type Point } from '../geo.js';
 import { config } from '../config.js';
 import { notifyOrderChanged } from '../tracking/notify.js';
 import { learnResidual, travelSec } from '../tracking/eta.js';
@@ -144,6 +144,11 @@ export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey: 
       const me = await c.query<{ lat: number | null; lng: number | null }>('SELECT lat, lng FROM users WHERE id = $1', [actor.id]);
       if (me.rows[0]?.lat == null) throw new AppError(400, 'VALIDATION_ERROR', 'Order needs a delivery location (delivery.lat, delivery.lng)');
       dropoff = { lat: me.rows[0].lat, lng: me.rows[0].lng! };
+    }
+    // A delivery no rider could make would tie up a rider for nothing (found by the black-box breaker: 9,000 km).
+    const km = haversineKm(rest.rows[0], dropoff);
+    if (km > config.MAX_DELIVERY_KM) {
+      throw new AppError(400, 'VALIDATION_ERROR', `Delivery location is ${Math.round(km)} km from the restaurant; the limit is ${config.MAX_DELIVERY_KM} km`);
     }
 
     const itemsTotal = body.items.reduce((s, i) => s + i.price * i.quantity, 0);

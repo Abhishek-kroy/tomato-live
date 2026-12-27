@@ -137,6 +137,23 @@ describe('schema fuzzing: no bad value is a 500', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('a delivery far beyond any rider is rejected', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+      payload: { restaurant_id: a.restaurants[0].id, items: [{ name: 'Dosa', quantity: 1, price: 10 }], dropoff: { lat: 51.5, lng: -0.12 } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toMatch(/km from the restaurant/);
+  });
+
+  it('a form-encoded status change gets 415 UNSUPPORTED_MEDIA_TYPE', async () => {
+    const order = (await placeOrder(app, a)).json();
+    const res = await app.inject({ method: 'POST', url: `/api/orders/${order.id}/status`, headers: { ...auth(a.restaurants[0].token), 'content-type': 'application/x-www-form-urlencoded' }, payload: 'status=ACCEPTED' });
+    expect(res.statusCode).toBe(415);
+    expect(res.json().error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+  });
+
   it('a name with a bidi override is rejected', async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/orders',

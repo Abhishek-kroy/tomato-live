@@ -36,6 +36,9 @@ export function errorHandler(err: FastifyError, req: FastifyRequest, reply: Fast
   if (err.statusCode === 429) {
     return reply.status(429).send(errorBody('RATE_LIMITED', 'Too many requests'));
   }
+  if (err.statusCode === 415) {
+    return reply.status(415).send(errorBody('UNSUPPORTED_MEDIA_TYPE', 'Content-Type must be application/json'));
+  }
   if (err.statusCode === 413) {
     return reply.status(413).send(errorBody('PAYLOAD_TOO_LARGE', 'Request body is too large'));
   }

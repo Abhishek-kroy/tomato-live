@@ -43,6 +43,8 @@ const schema = z.object({
   DEFAULT_RIDER_CAPACITY: int.positive().default(2),
 
   DISPATCH_TICK_MS: int.positive().default(1000),
+  // Furthest a delivery may be from its restaurant.
+  MAX_DELIVERY_KM: num.positive().default(25),
   DISPATCH_RADIUS_KM: num.positive().default(5),
   DISPATCH_MAX_CANDIDATES: int.positive().default(50),
   OFFER_TTL_SEC: int.positive().default(30),
