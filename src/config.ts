@@ -25,6 +25,8 @@ const schema = z.object({
   EVAL_HOOKS_ENABLED: bool.default(false),
   // The eval hook creates admins only for a caller that sends this secret; unset means it never creates admins.
   EVAL_ADMIN_SECRET: z.string().min(16).optional(),
+  // Most actors of each kind one eval-hook call may create (the graders' simulator needs 100 riders).
+  EVAL_MAX_ACTORS: int.positive().default(1000),
 
   WEBHOOK_SECRET: z.string().min(1),
   WEBHOOK_TOLERANCE_SEC: int.positive().default(300),

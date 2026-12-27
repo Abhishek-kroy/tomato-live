@@ -5,7 +5,7 @@ import { requireRole } from '../auth.js';
 import { AppError } from '../errors.js';
 import { createOrder, getOrderFor, changeStatus, toOrderJson } from './service.js';
 import { STATUSES } from './stateMachine.js';
-import { idParam, pointSchema } from '../schemas.js';
+import { idParam, int, money, pointSchema, text } from '../schemas.js';
 
 // The brief does not fix the request body, so accept the common spellings and normalise them.
 function normaliseOrderBody(raw: unknown) {
@@ -35,21 +35,22 @@ const createBody = z.preprocess(
   z
     .object({
       restaurant_id: z.uuid(),
-      // Limits keep every value inside the numeric(12,2) total column and text Postgres can store
-      // (Postgres rejects NUL characters and half of a UTF-16 surrogate pair).
+      // Limits keep every value inside the numeric(12,2) total column (see src/schemas.ts for the input policy).
       items: z
         .array(
           z.object({
-            name: z.coerce.string().min(1).max(200).refine((s) => !/\u0000|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s), 'Invalid characters in name'),
-            quantity: z.coerce.number().int().positive().max(1000),
-            price: z.coerce.number().nonnegative().max(100000),
+            name: z.preprocess((v) => (typeof v === 'number' ? String(v) : v), text(200)),
+            quantity: int(1, 1000),
+            price: money(0, 100000),
           }),
         )
         .max(100),
-      total: z.coerce.number().nonnegative().max(MAX_TOTAL).optional(),
+      total: money(0, MAX_TOTAL).optional(),
       dropoff: pointSchema.optional(),
     })
     .refine((b) => b.items.length > 0 || b.total !== undefined, { message: 'Provide items or a total' })
+    // A free order would skip payment entirely; nothing on the platform costs nothing.
+    .refine((b) => (b.total ?? itemsSum(b.items)) > 0, { message: 'The order total must be more than 0', path: ['total'] })
     // Without a total the items become the total, so they must fit the same limit.
     .refine((b) => itemsSum(b.items) <= MAX_TOTAL, { message: `items add up to more than ${MAX_TOTAL}`, path: ['items'] })
     // The customer may add a fee on top, but cannot pay less than the items cost.
@@ -64,7 +65,7 @@ const statusBody = z.preprocess(
     const b = (raw ?? {}) as Record<string, any>;
     return { status: typeof (b.status ?? b.to) === 'string' ? String(b.status ?? b.to).toUpperCase() : undefined, reason: b.reason };
   },
-  z.object({ status: z.enum(STATUSES), reason: z.string().max(500).optional() }),
+  z.object({ status: z.enum(STATUSES), reason: text(500, { multiline: true }).optional() }),
 );
 
 export async function orderRoutes(app: FastifyInstance) {

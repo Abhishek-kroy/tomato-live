@@ -42,6 +42,12 @@ export function errorHandler(err: FastifyError, req: FastifyRequest, reply: Fast
   if (err.statusCode && err.statusCode < 500) {
     return reply.status(err.statusCode).send(errorBody(err.code ?? 'BAD_REQUEST', err.message));
   }
+  // Backstop for the input policy: Postgres class 22 is "data exception" (a value it cannot store,
+  // e.g. NUL in text or an out-of-range number). That is the client's input, so a 400, not a 500.
+  if (typeof (err as { code?: unknown }).code === 'string' && /^22[0-9A-Z]{3}$/.test(err.code as string)) {
+    req.log.warn({ pg_code: err.code, err: err.message }, 'database rejected a value; input policy missed it');
+    return reply.status(400).send(errorBody('INVALID_INPUT', 'A value in the request cannot be stored'));
+  }
   req.log.error({ err }, 'unhandled error');
   return reply.status(500).send(errorBody('INTERNAL', 'Something went wrong'));
 }

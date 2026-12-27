@@ -5,13 +5,14 @@ import { requireRole } from '../auth.js';
 import { ask, delayReport } from './service.js';
 import { keyPool } from './gemini.js';
 import { groqKeyPool } from './groq.js';
+import { text } from '../schemas.js';
 
 const askBody = z.preprocess(
   (raw) => {
     const b = (raw ?? {}) as Record<string, unknown>;
     return { question: b.question ?? b.message ?? b.query ?? b.q, order_id: b.order_id ?? b.orderId };
   },
-  z.object({ question: z.string().min(1).max(1000), order_id: z.uuid().optional() }),
+  z.object({ question: text(1000, { multiline: true }), order_id: z.uuid().optional() }),
 );
 
 export async function supportRoutes(app: FastifyInstance) {

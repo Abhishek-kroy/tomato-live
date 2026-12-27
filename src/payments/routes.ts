@@ -6,6 +6,7 @@ import { AppError, notFound } from '../errors.js';
 import { withTx } from '../db/pool.js';
 import { logEvent } from '../orders/service.js';
 import { verifySignature } from './signature.js';
+import { money, text } from '../schemas.js';
 import { moduleLogger } from '../logger.js';
 
 const log = moduleLogger('payments');
@@ -14,10 +15,10 @@ const log = moduleLogger('payments');
 const MAX_AMOUNT = 10000000;
 
 const eventBody = z.object({
-  id: z.coerce.string().min(1).max(255),
-  type: z.string().min(1),
+  id: z.preprocess((v) => (typeof v === 'number' ? String(v) : v), text(255)),
+  type: text(100),
   // Money has whole paise only (as payment providers send integer minor units), so 1.0000000001 is rejected.
-  data: z.object({ order_id: z.uuid(), amount: z.coerce.number().nonnegative().max(MAX_AMOUNT).refine((a) => Number(a.toFixed(2)) === a, 'amount has more than 2 decimal places') }),
+  data: z.object({ order_id: z.uuid(), amount: money(0, MAX_AMOUNT) }),
 });
 
 export async function paymentRoutes(app: FastifyInstance) {
@@ -30,6 +31,10 @@ export async function paymentRoutes(app: FastifyInstance) {
     },
     // Verify the signature before anything else touches the request.
     preValidation: async (req) => {
+      // The signature is over the exact raw JSON bytes, which are kept only for application/json.
+      if (!String(req.headers['content-type'] ?? '').toLowerCase().startsWith('application/json')) {
+        throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send the webhook as application/json');
+      }
       const check = verifySignature(
         req.headers['x-signature'] as string | undefined,
         (req as { rawBody?: string }).rawBody ?? '',

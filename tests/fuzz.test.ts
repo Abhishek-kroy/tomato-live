@@ -1,0 +1,131 @@
+// Schema fuzzing: every field of every write endpoint gets every bad value, one at a time.
+// Rule checked: a bad value is a client error in the shared error format, never a 500.
+// Each round of black-box testing found new bad values (lat 86, amount 1e10, NUL in a name); this test
+// covers the whole class instead of one value at a time.
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { auth, makeActors, pay, placeOrder, setup, signedWebhook, teardown, type Actors } from './helpers.js';
+
+let app: FastifyInstance;
+let a: Actors;
+beforeAll(async () => {
+  app = await setup();
+  a = await makeActors(app, { riders: 1, restaurants: 1, customers: 1 });
+});
+afterAll(() => teardown(app));
+
+const BAD: unknown[] = [
+  null, true, '', '   ', 'a\u0000b', '\u0000', 'x\u0007y', '\ud800', 'abc', '-1', -1, 0, 1e308, '1e400', -1e308, 1.0000001,
+  'NaN', 'Infinity', [], [1], {}, { a: 1 }, 'x'.repeat(10_000), '12', 12,
+];
+
+// Every leaf path of a JSON value, e.g. ["items", 0, "price"].
+function leaves(v: unknown, path: (string | number)[] = []): (string | number)[][] {
+  if (Array.isArray(v)) return v.flatMap((x, i) => leaves(x, [...path, i]));
+  if (v && typeof v === 'object') return Object.entries(v).flatMap(([k, x]) => leaves(x, [...path, k]));
+  return [path];
+}
+
+function withValue(v: unknown, path: (string | number)[], value: unknown): unknown {
+  const copy = structuredClone(v) as Record<string | number, unknown>;
+  let node = copy;
+  for (const k of path.slice(0, -1)) node = node[k] as Record<string | number, unknown>;
+  node[path[path.length - 1]] = value;
+  return copy;
+}
+
+type Case = { name: string; url: () => string; headers: () => Record<string, string>; body: () => object; signed?: boolean };
+
+async function send(c: Case, body: unknown) {
+  if (c.signed) {
+    const w = signedWebhook(body as object);
+    return app.inject({ method: 'POST', url: c.url(), ...w });
+  }
+  return app.inject({ method: 'POST', url: c.url(), headers: { ...c.headers(), 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+}
+
+let orderId = '';
+const cases: Case[] = [
+  {
+    name: 'POST /api/orders',
+    url: () => '/api/orders',
+    headers: () => ({ ...auth(a.customers[0].token), 'idempotency-key': randomUUID() }),
+    body: () => ({ restaurant_id: a.restaurants[0].id, items: [{ name: 'Dosa', quantity: 2, price: 120 }], total: 240, dropoff: { lat: 12.97, lng: 77.6 } }),
+  },
+  {
+    name: 'POST /api/orders/:id/status',
+    url: () => `/api/orders/${orderId}/status`,
+    headers: () => auth(a.customers[0].token),
+    body: () => ({ status: 'CANCELLED', reason: 'changed my mind' }),
+  },
+  {
+    name: 'POST /api/riders/:id/location',
+    url: () => `/api/riders/${a.riders[0].id}/location`,
+    headers: () => auth(a.riders[0].token),
+    body: () => ({ lat: 12.97, lng: 77.6 }),
+  },
+  {
+    name: 'POST /api/auth/register',
+    url: () => '/api/auth/register',
+    headers: () => ({}),
+    body: () => ({ role: 'restaurant', name: 'Cafe', location: { lat: 12.97, lng: 77.6 }, prep_time_sec: 600 }),
+  },
+  {
+    name: 'POST /api/eval/actors',
+    url: () => '/api/eval/actors',
+    headers: () => ({}),
+    body: () => ({ riders: 1, restaurants: 1, customers: 1, near: { lat: 12.97, lng: 77.6 }, rider_capacity: 2 }),
+  },
+  {
+    name: 'POST /api/payments/webhook',
+    url: () => '/api/payments/webhook',
+    headers: () => ({}),
+    body: () => ({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: orderId, amount: 240 } }),
+    signed: true,
+  },
+];
+
+describe('schema fuzzing: no bad value is a 500', () => {
+  for (const c of cases) {
+    it(c.name, async () => {
+      const failures: string[] = [];
+      for (const path of leaves(c.body())) {
+        for (const value of BAD) {
+          orderId = (await placeOrder(app, a)).json().id; // a fresh PLACED order for the status and webhook cases
+          const res = await send(c, withValue(c.body(), path, value));
+          const body = res.json();
+          const formatOk = res.statusCode < 400 || (typeof body?.error?.code === 'string' && typeof body?.error?.message === 'string');
+          if (res.statusCode >= 500 || !formatOk) failures.push(`${path.join('.')} = ${JSON.stringify(value)?.slice(0, 30)} -> ${res.statusCode} ${res.body.slice(0, 120)}`);
+        }
+      }
+      expect(failures).toEqual([]);
+    }, 120_000);
+  }
+
+  it('a free order is rejected (nothing would need paying)', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+      payload: { restaurant_id: a.restaurants[0].id, items: [{ name: 'Water', quantity: 1, price: 0 }] },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('an empty-string price is not read as 0', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+      payload: { restaurant_id: a.restaurants[0].id, items: [{ name: 'Dosa', quantity: 1, price: '' }], total: 10 },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('a webhook that is not JSON gets 415, not a signature error', async () => {
+    const order = (await placeOrder(app, a)).json();
+    const w = signedWebhook({ id: `evt_${randomUUID()}`, type: 'payment.succeeded', data: { order_id: order.id, amount: 240 } });
+    const res = await app.inject({ method: 'POST', url: '/api/payments/webhook', payload: w.payload, headers: { ...w.headers, 'content-type': 'text/plain' } });
+    expect(res.statusCode).toBe(415);
+    expect((await pay(app, order.id)).statusCode).toBe(200);
+  });
+});

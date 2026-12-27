@@ -7,7 +7,7 @@ import { signToken } from '../auth.js';
 import { forbidden } from '../errors.js';
 import { withTx } from '../db/pool.js';
 import { randomNear } from '../geo.js';
-import { pointSchema } from '../schemas.js';
+import { int, pointSchema, text } from '../schemas.js';
 import { createRestaurant, createRider, createUser, placeRider } from './service.js';
 
 /** True only when EVAL_ADMIN_SECRET is set and the header matches it (constant-time compare). */
@@ -23,21 +23,21 @@ function adminSecretOk(header: unknown): boolean {
 const SPREAD_KM = 2;
 
 const evalBody = z.object({
-  riders: z.coerce.number().int().min(0).max(5000).default(0),
-  restaurants: z.coerce.number().int().min(0).max(5000).default(0),
-  customers: z.coerce.number().int().min(0).max(5000).default(0),
-  admins: z.coerce.number().int().min(0).max(10).default(0),
+  riders: int(0, config.EVAL_MAX_ACTORS).default(0),
+  restaurants: int(0, config.EVAL_MAX_ACTORS).default(0),
+  customers: int(0, config.EVAL_MAX_ACTORS).default(0),
+  admins: int(0, 10).default(0),
   near: pointSchema,
-  rider_capacity: z.coerce.number().int().positive().max(10).optional(),
+  rider_capacity: int(1, 10).optional(),
 });
 
 // The column is a Postgres integer; a day is far above any real kitchen and keeps a huge value from becoming a 500.
 const MAX_PREP_TIME_SEC = 86400;
 
 const registerBody = z.discriminatedUnion('role', [
-  z.object({ role: z.literal('customer'), name: z.string().min(1).max(100), address: pointSchema.optional() }),
-  z.object({ role: z.literal('restaurant'), name: z.string().min(1).max(100), location: pointSchema, prep_time_sec: z.coerce.number().int().min(0).max(MAX_PREP_TIME_SEC).optional() }),
-  z.object({ role: z.literal('rider'), name: z.string().min(1).max(100), capacity: z.coerce.number().int().positive().max(10).optional() }),
+  z.object({ role: z.literal('customer'), name: text(100), address: pointSchema.optional() }),
+  z.object({ role: z.literal('restaurant'), name: text(100), location: pointSchema, prep_time_sec: int(0, MAX_PREP_TIME_SEC).optional() }),
+  z.object({ role: z.literal('rider'), name: text(100), capacity: int(1, 10).optional() }),
 ]);
 
 export async function actorRoutes(app: FastifyInstance) {
