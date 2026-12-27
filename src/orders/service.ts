@@ -105,31 +105,29 @@ export type NewOrder = {
 const hashRequest = (body: NewOrder) => createHash('sha256').update(JSON.stringify(body)).digest('hex');
 
 /**
- * Creates an order. With an Idempotency-Key, a retry with the same key and body returns the
+ * Creates an order. The Idempotency-Key is required: a retry with the same key and body returns the
  * original order; the same key with a different body is a 409. Concurrent retries are safe:
  * the second INSERT into idempotency_keys waits on the primary key until the first commits.
  */
-export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey?: string) {
+export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey: string) {
   return withTx(async (c) => {
     const requestHash = hashRequest(body);
-    if (idempotencyKey) {
-      const ins = await c.query(
-        `INSERT INTO idempotency_keys (customer_id, key, request_hash) VALUES ($1, $2, $3)
-         ON CONFLICT (customer_id, key) DO NOTHING`,
-        [actor.id, idempotencyKey, requestHash],
+    const ins = await c.query(
+      `INSERT INTO idempotency_keys (customer_id, key, request_hash) VALUES ($1, $2, $3)
+       ON CONFLICT (customer_id, key) DO NOTHING`,
+      [actor.id, idempotencyKey, requestHash],
+    );
+    if (ins.rowCount === 0) {
+      const prev = await c.query<{ request_hash: string; order_id: string }>(
+        'SELECT request_hash, order_id FROM idempotency_keys WHERE customer_id = $1 AND key = $2',
+        [actor.id, idempotencyKey],
       );
-      if (ins.rowCount === 0) {
-        const prev = await c.query<{ request_hash: string; order_id: string }>(
-          'SELECT request_hash, order_id FROM idempotency_keys WHERE customer_id = $1 AND key = $2',
-          [actor.id, idempotencyKey],
-        );
-        if (prev.rows[0].request_hash !== requestHash) {
-          throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request body');
-        }
-        const existing = await findOrder(c, prev.rows[0].order_id);
-        log.info({ order_id: existing!.id, customer_id: actor.id }, 'order create replayed (same Idempotency-Key)');
-        return { order: existing!, replayed: true };
+      if (prev.rows[0].request_hash !== requestHash) {
+        throw conflict('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request body');
       }
+      const existing = await findOrder(c, prev.rows[0].order_id);
+      log.info({ order_id: existing!.id, customer_id: actor.id }, 'order create replayed (same Idempotency-Key)');
+      return { order: existing!, replayed: true };
     }
 
     const rest = await c.query<{ lat: number; lng: number }>('SELECT lat, lng FROM restaurants WHERE id = $1', [body.restaurant_id]);
@@ -151,9 +149,7 @@ export async function createOrder(actor: Actor, body: NewOrder, idempotencyKey?:
       [actor.id, body.restaurant_id, JSON.stringify(body.items), total, rest.rows[0].lat, rest.rows[0].lng, dropoff.lat, dropoff.lng],
     );
     const order = r.rows[0];
-    if (idempotencyKey) {
-      await c.query('UPDATE idempotency_keys SET order_id = $1 WHERE customer_id = $2 AND key = $3', [order.id, actor.id, idempotencyKey]);
-    }
+    await c.query('UPDATE idempotency_keys SET order_id = $1 WHERE customer_id = $2 AND key = $3', [order.id, actor.id, idempotencyKey]);
     await logEvent(c, order.id, 'created', { to: 'PLACED', actorRole: actor.role, actorId: actor.id });
     log.info({ order_id: order.id, customer_id: actor.id, restaurant_id: body.restaurant_id, total, items: body.items.length }, 'order created');
     return { order, replayed: false };

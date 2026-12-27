@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from '@fastify/type-provider-zod';
 import { z } from 'zod/v4';
 import { requireRole } from '../auth.js';
+import { AppError } from '../errors.js';
 import { createOrder, getOrderFor, changeStatus, toOrderJson } from './service.js';
 import { STATUSES } from './stateMachine.js';
 import { idParam, pointSchema } from '../schemas.js';
@@ -66,10 +67,15 @@ export async function orderRoutes(app: FastifyInstance) {
 
   r.post('/api/orders', {
     onRequest: requireRole('customer'),
+    // The contract is "POST /api/orders (with Idempotency-Key header)". Per the IETF Idempotency-Key draft,
+    // a documented-required key that is missing gets a 400 that says so (checked before body validation).
+    preValidation: async (req) => {
+      if (!req.headers['idempotency-key']) throw new AppError(400, 'IDEMPOTENCY_KEY_MISSING', 'Idempotency-Key header is required');
+    },
     schema: {
       tags: ['orders'],
-      summary: 'Place an order. Send an Idempotency-Key header to make retries safe.',
-      headers: z.object({ 'idempotency-key': z.string().min(1).max(200).optional() }),
+      summary: 'Place an order. The Idempotency-Key header is required; a retry with the same key returns the same order.',
+      headers: z.object({ 'idempotency-key': z.string().min(1).max(200) }),
       body: createBody,
     },
   }, async (req, reply) => {

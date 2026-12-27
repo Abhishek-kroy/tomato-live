@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, signedWebhook, teardown, type Actors } from './helpers.js';
@@ -24,8 +25,14 @@ describe('auth and errors (M1)', () => {
     expect(res.json().error.code).toBe('FORBIDDEN');
   });
 
+  it('requires the Idempotency-Key header (400 with its own code)', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/orders', headers: auth(a.customers[0].token), payload: { restaurant_id: a.restaurants[0].id, items: [{ name: 'x', quantity: 1, price: 1 }] } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('IDEMPOTENCY_KEY_MISSING');
+  });
+
   it('validates input', async () => {
-    const res = await app.inject({ method: 'POST', url: '/api/orders', headers: auth(a.customers[0].token), payload: { restaurant_id: 'nope', items: [] } });
+    const res = await app.inject({ method: 'POST', url: '/api/orders', headers: { ...auth(a.customers[0].token), 'idempotency-key': 'k-validate' }, payload: { restaurant_id: 'nope', items: [] } });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('VALIDATION_ERROR');
   });
@@ -157,7 +164,7 @@ describe('payment webhook (M6)', () => {
 
 describe('order input limits (black-box findings)', () => {
   const create = (payload: object) =>
-    app.inject({ method: 'POST', url: '/api/orders', headers: auth(a.customers[0].token), payload: { restaurant_id: a.restaurants[0].id, ...payload } });
+    app.inject({ method: 'POST', url: '/api/orders', headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() }, payload: { restaurant_id: a.restaurants[0].id, ...payload } });
 
   it('rejects a total below the sum of the items, allows one above it', async () => {
     expect((await create({ items: [{ name: 'Biryani', quantity: 10, price: 500 }], total: 1 })).statusCode).toBe(400);

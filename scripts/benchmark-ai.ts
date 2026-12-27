@@ -40,7 +40,7 @@ async function main() {
   for (const status of STATUSES) {
     const o = (await app.inject({
       method: 'POST', url: '/api/orders',
-      headers: { authorization: `Bearer ${actors.customers[0].token}` },
+      headers: { authorization: `Bearer ${actors.customers[0].token}`, 'idempotency-key': crypto.randomUUID() },
       payload: { restaurant_id: actors.restaurants[0].id, items: [{ name: 'Thali', quantity: 1, price: 199 }] },
     })).json();
     // Benchmark data only: put the order straight into the status under test.

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import { routes } from '../src/routes.js';
@@ -36,7 +37,7 @@ export async function placeOrder(app: FastifyInstance, a: Actors, opts: { key?: 
   const res = await app.inject({
     method: 'POST',
     url: '/api/orders',
-    headers: { ...auth(a.customers[opts.customer ?? 0].token), ...(opts.key ? { 'idempotency-key': opts.key } : {}) },
+    headers: { ...auth(a.customers[opts.customer ?? 0].token), 'idempotency-key': opts.key ?? randomUUID() },
     payload: { restaurant_id: a.restaurants[opts.restaurant ?? 0].id, items: [{ name: 'Masala dosa', quantity: 2, price: 120 }] },
   });
   return res;
