@@ -40,7 +40,7 @@ export async function paymentRoutes(app: FastifyInstance) {
   }, async (req) => {
     const ev = req.body;
     const result = await withTx(async (c) => {
-      const order = await c.query('SELECT id FROM orders WHERE id = $1 FOR UPDATE', [ev.data.order_id]);
+      const order = await c.query<{ total: string; status: string }>('SELECT total, status FROM orders WHERE id = $1 FOR UPDATE', [ev.data.order_id]);
       if (!order.rowCount) throw notFound('Order');
 
       // Inbox: the event id is unique, so a redelivered event is a no-op.
@@ -51,6 +51,12 @@ export async function paymentRoutes(app: FastifyInstance) {
       if (!ins.rowCount) return { duplicate: true, paid: false };
 
       if (ev.type !== 'payment.succeeded') return { duplicate: false, paid: false };
+      // A payment counts only if it pays this order in full, and a cancelled order cannot become paid.
+      // Throwing rolls back the inbox row too, so a corrected event can still be delivered.
+      if (Math.abs(Number(ev.data.amount) - Number(order.rows[0].total)) > 0.005) {
+        throw new AppError(409, 'AMOUNT_MISMATCH', `Payment amount ${ev.data.amount} does not equal the order total ${order.rows[0].total}`);
+      }
+      if (order.rows[0].status === 'CANCELLED') throw new AppError(409, 'ORDER_CANCELLED', 'Order is cancelled; payment not applied');
       const upd = await c.query(`UPDATE orders SET paid = true, paid_at = now(), updated_at = now() WHERE id = $1 AND NOT paid`, [ev.data.order_id]);
       await logEvent(c, ev.data.order_id, 'payment', { data: { event_id: ev.id, amount: ev.data.amount } });
       return { duplicate: false, paid: upd.rowCount === 1 };

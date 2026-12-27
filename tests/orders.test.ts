@@ -134,4 +134,46 @@ describe('payment webhook (M6)', () => {
     expect(first.json()).toMatchObject({ received: true, duplicate: false, paid: true });
     expect(second.json()).toMatchObject({ received: true, duplicate: true });
   });
+
+  // Found by the black-box test: an underpaid or zero payment used to mark the order paid.
+  it.each([1, 0, 239.99])('rejects a payment of %s for a 240 order and leaves it unpaid', async (amount) => {
+    const order = (await placeOrder(app, a)).json();
+    const res = await pay(app, order.id, amount, `evt_under_${amount}_${order.id}`);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('AMOUNT_MISMATCH');
+    const after = await app.inject({ method: 'GET', url: `/api/orders/${order.id}`, headers: auth(a.customers[0].token) });
+    expect(after.json().paid).toBe(false);
+    expect((await pay(app, order.id, 240, `evt_full_${order.id}`)).json().paid).toBe(true); // the full payment still works
+  });
+
+  it('does not mark a cancelled order paid', async () => {
+    const order = (await placeOrder(app, a)).json();
+    await setStatus(app, a.customers[0].token, order.id, 'CANCELLED');
+    const res = await pay(app, order.id, 240, `evt_cancelled_${order.id}`);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('ORDER_CANCELLED');
+  });
+});
+
+describe('order input limits (black-box findings)', () => {
+  const create = (payload: object) =>
+    app.inject({ method: 'POST', url: '/api/orders', headers: auth(a.customers[0].token), payload: { restaurant_id: a.restaurants[0].id, ...payload } });
+
+  it('rejects a total below the sum of the items, allows one above it', async () => {
+    expect((await create({ items: [{ name: 'Biryani', quantity: 10, price: 500 }], total: 1 })).statusCode).toBe(400);
+    expect((await create({ items: [{ name: 'Biryani', quantity: 1, price: 500 }], total: 540 })).json().total).toBe(540);
+  });
+
+  it.each([
+    ['NUL in a name', { items: [{ name: 'a\u0000b', quantity: 1, price: 1 }] }],
+    ['half a surrogate pair', { items: [{ name: '\ud800', quantity: 1, price: 1 }] }],
+    ['huge quantity', { items: [{ name: 'x', quantity: 9007199254740991, price: 1 }] }],
+    ['huge price', { items: [{ name: 'x', quantity: 1, price: 1e308 }] }],
+    ['huge total', { items: [], total: 1e308 }],
+    ['name too long', { items: [{ name: 'x'.repeat(201), quantity: 1, price: 1 }] }],
+  ])('returns 400, not 500, for %s', async (_case, payload) => {
+    const res = await create(payload);
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('VALIDATION_ERROR');
+  });
 });
