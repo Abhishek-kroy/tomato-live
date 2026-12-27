@@ -23,6 +23,8 @@ const schema = z.object({
   JWT_EXPIRES_IN: z.string().default('7d'),
 
   EVAL_HOOKS_ENABLED: bool.default(false),
+  // The eval hook creates admins only for a caller that sends this secret; unset means it never creates admins.
+  EVAL_ADMIN_SECRET: z.string().min(16).optional(),
 
   WEBHOOK_SECRET: z.string().min(1),
   WEBHOOK_TOLERANCE_SEC: int.positive().default(300),

@@ -28,7 +28,7 @@ export type Actors = {
 };
 
 export async function makeActors(app: FastifyInstance, n: Partial<Record<'riders' | 'restaurants' | 'customers' | 'admins', number>>, capacity = 2): Promise<Actors> {
-  const res = await app.inject({ method: 'POST', url: '/api/eval/actors', payload: { riders: 0, restaurants: 0, customers: 0, ...n, near: NEAR, rider_capacity: capacity } });
+  const res = await app.inject({ method: 'POST', url: '/api/eval/actors', headers: { 'x-eval-admin-secret': process.env.EVAL_ADMIN_SECRET ?? '' }, payload: { riders: 0, restaurants: 0, customers: 0, ...n, near: NEAR, rider_capacity: capacity } });
   if (res.statusCode !== 201) throw new Error(res.body);
   return res.json();
 }

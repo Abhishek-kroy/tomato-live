@@ -196,6 +196,30 @@ describe('order input limits (black-box findings)', () => {
   });
 });
 
+describe('eval hook admins and webhook amount cap (round 3 findings)', () => {
+  const evalActors = (headers: Record<string, string>) =>
+    app.inject({ method: 'POST', url: '/api/eval/actors', headers, payload: { admins: 1, near: { lat: 1, lng: 1 } } });
+
+  it('does not create an admin without the X-Eval-Admin-Secret header, or with a wrong one', async () => {
+    for (const headers of [{}, { 'x-eval-admin-secret': 'wrong-secret-of-16+chars' }]) {
+      const res = await evalActors(headers);
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe('FORBIDDEN');
+    }
+  });
+
+  it('creates an admin with the right secret, and riders/customers need no secret', async () => {
+    expect((await evalActors({ 'x-eval-admin-secret': config.EVAL_ADMIN_SECRET! })).json().admins).toHaveLength(1);
+    const open = await app.inject({ method: 'POST', url: '/api/eval/actors', payload: { riders: 1, customers: 1, near: { lat: 1, lng: 1 } } });
+    expect(open.statusCode).toBe(201);
+  });
+
+  it.each([1e10, 1e308])('returns 400, not 500, for a webhook amount of %s', async (amount) => {
+    const order = (await placeOrder(app, a)).json();
+    expect((await pay(app, order.id, amount, `evt_big_${amount}_${order.id}`)).statusCode).toBe(400);
+  });
+});
+
 describe('other input limits (black-box findings, round 2)', () => {
   it('returns 400, not 500, for a huge prep_time_sec', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { role: 'restaurant', name: 'slow', location: { lat: 12.97, lng: 77.59 }, prep_time_sec: 9007199254740991 } });

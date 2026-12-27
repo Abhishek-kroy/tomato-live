@@ -12,6 +12,7 @@ export default defineConfig({
       DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5433/tomato_test',
       REDIS_URL: process.env.TEST_REDIS_URL ?? 'redis://localhost:6379/1',
       EVAL_HOOKS_ENABLED: 'true',
+      EVAL_ADMIN_SECRET: 'test-admin-secret-16chars',
       RATE_LIMIT_ENABLED: 'false',
       JWT_SECRET: 'test-secret-at-least-16-chars',
       WEBHOOK_SECRET: 'whsec_aiopen_r2_test',

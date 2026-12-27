@@ -4,6 +4,8 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 const U = process.argv[2] ?? 'http://localhost:3000';
 const SECRET = process.env.SIM_WEBHOOK_SECRET ?? 'whsec_aiopen_r2_test';
+// Admins come from the eval hook only with this secret (the deployment's EVAL_ADMIN_SECRET); without it the admin check is skipped.
+const ADMIN_SECRET = process.env.EVAL_ADMIN_SECRET;
 const results = [];
 const check = (area, name, ok, detail = '') => {
   results.push({ area, name, ok, detail });
@@ -29,7 +31,7 @@ async function pay(orderId, amount, eventId = randomUUID()) {
 }
 // A random point far from other tests, so only this run's riders are nearby.
 const randomPoint = () => ({ lat: 8 + Math.random() * 20, lng: 70 + Math.random() * 15 });
-const actors = (n, near, capacity = 2) => call('POST', '/api/eval/actors', undefined, { riders: n.riders ?? 0, restaurants: n.restaurants ?? 0, customers: n.customers ?? 0, admins: n.admins ?? 0, near, rider_capacity: capacity });
+const actors = (n, near, capacity = 2) => call('POST', '/api/eval/actors', undefined, { riders: n.riders ?? 0, restaurants: n.restaurants ?? 0, customers: n.customers ?? 0, admins: n.admins ?? 0, near, rider_capacity: capacity }, ADMIN_SECRET ? { 'x-eval-admin-secret': ADMIN_SECRET } : {});
 const newOrder = (c, restaurantId, key = randomUUID(), price = 199) =>
   call('POST', '/api/orders', c.token, { restaurant_id: restaurantId, items: [{ name: 'Thali', quantity: 1, price }] }, { 'idempotency-key': key });
 
@@ -69,9 +71,9 @@ async function main() {
     check('API', `contract route documented: ${p}`, !!spec.paths?.[p]);
   }
   const near = randomPoint();
-  const a = await actors({ riders: 2, restaurants: 1, customers: 2, admins: 1 }, near);
+  const a = await actors({ riders: 2, restaurants: 1, customers: 2, admins: ADMIN_SECRET ? 1 : 0 }, near);
   check('API', 'eval hook returns brief shape', a.status === 201 && a.json.riders?.[0]?.id && a.json.riders[0].token && a.json.riders[0].capacity === 2 && a.json.restaurants?.[0]?.token && a.json.customers?.[0]?.token, `status ${a.status}`);
-  const [r1, r2] = a.json.riders; const rest = a.json.restaurants[0]; const [cust, other] = a.json.customers; const admin = a.json.admins[0];
+  const [r1, r2] = a.json.riders; const rest = a.json.restaurants[0]; const [cust, other] = a.json.customers; const admin = a.json.admins?.[0];
   const noTok = await call('GET', `/api/orders/${randomUUID()}`);
   check('API', 'no token -> 401 in shared error format', noTok.status === 401 && !!noTok.json?.error?.code && !!noTok.json?.error?.message, JSON.stringify(noTok.json));
   const wrongRole = await call('POST', '/api/orders', r1.token, { restaurant_id: rest.id, items: [{ name: 'x', quantity: 1, price: 1 }] }, { 'idempotency-key': randomUUID() });
@@ -220,8 +222,12 @@ async function main() {
   check('AI', '"why is it late" uses real delay data', why.status === 200 && !!why.json?.facts?.delay?.reason, `source=${why.json?.source} reason=${why.json?.facts?.delay?.reason}: "${why.json?.answer}"`);
   const foreign = await support('Where is my order?', o2.json.id, other.token);
   check('AI', "can't ask about someone else's order", foreign.status === 404, `${foreign.status}`);
-  const delays = await call('GET', '/api/admin/delays', admin.token);
-  check('AI', 'ops delay classification report', delays.status === 200 && !!delays.json?.counts, JSON.stringify(delays.json?.counts));
+  const noAdmin = await call('POST', '/api/eval/actors', undefined, { admins: 1, near });
+  check('Auth', 'eval hook refuses to create an admin without the secret', noAdmin.status === 403, `${noAdmin.status}`);
+  if (admin) {
+    const delays = await call('GET', '/api/admin/delays', admin.token);
+    check('AI', 'ops delay classification report', delays.status === 200 && !!delays.json?.counts, JSON.stringify(delays.json?.counts));
+  } else console.log('SKIP  [AI] ops delay classification report  -- set EVAL_ADMIN_SECRET to run it');
 
   await offlineCheck;
 
