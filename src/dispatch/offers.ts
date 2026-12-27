@@ -56,7 +56,7 @@ export async function acceptOffer(actor: Actor, riderId: string, offerId: string
       if (!why.rowCount) throw notFound('Offer');
       const { status, late } = why.rows[0];
       if (status === 'EXPIRED' || (status === 'PENDING' && late)) {
-        throw conflict('OFFER_EXPIRED', 'The 30-second window to accept this offer has passed; it moved to another rider');
+        throw conflict('OFFER_EXPIRED', 'The 30-second window to accept this offer has passed; the order went back to dispatch');
       }
       throw conflict('OFFER_NOT_PENDING', `This offer is already ${status.toLowerCase()}`);
     }

@@ -105,6 +105,12 @@ describe('an assigned rider who goes offline', () => {
     expect((await runDispatchTick()).released).toBe(1);
     expect((await findOrder(pool, id))!).toMatchObject({ status: 'READY', rider_id: null });
     expect((await pendingOffer(id)).rider_id).not.toBe(offer.rider_id);
+    // Still not offered to the released rider once the retry window has passed (found by the black-box breaker).
+    await pool.query(`UPDATE offers SET status = 'EXPIRED' WHERE order_id = $1 AND status = 'PENDING'`, [id]);
+    await pool.query(`UPDATE offers SET expires_at = now() - interval '1 hour', responded_at = now() - interval '1 hour' WHERE order_id = $1`, [id]);
+    await runDispatchTick();
+    const again = await pendingOffer(id);
+    expect(again?.rider_id).not.toBe(offer.rider_id);
     const ev = await pool.query(`SELECT data FROM order_events WHERE order_id = $1 AND type = 'rider_released'`, [id]);
     expect(ev.rows[0].data.reason).toBe('no pickup in time');
   });
@@ -126,6 +132,23 @@ describe('tracking on assignment', () => {
     await sub.quit();
     expect(events.map((e) => e.type)).toEqual(['status', 'eta']);
     expect(events[1].leg).toBe('to_restaurant');
+  });
+});
+
+describe('privacy after the order is closed', () => {
+  it('the customer no longer sees the rider location once the order is delivered', async () => {
+    const a = await actors(1);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    await accept(a, offer.rider_id, offer.id);
+    const rider = a.riders[0];
+    await setStatus(app, rider.token, id, 'PICKED_UP');
+    await setStatus(app, rider.token, id, 'DELIVERED');
+    await app.inject({ method: 'POST', url: `/api/riders/${rider.id}/location`, headers: auth(rider.token), payload: { lat: 10, lng: 10 } });
+    const t = await app.inject({ method: 'GET', url: `/api/orders/${id}/tracking`, headers: auth(a.customers[0].token) });
+    expect(t.statusCode).toBe(200);
+    expect(t.json().rider_location).toBeNull();
   });
 });
 

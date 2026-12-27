@@ -67,8 +67,10 @@ async function loadDispatchableOrders(): Promise<ReadyOrder[]> {
     `SELECT o.id, o.pickup_lat, o.pickup_lng, o.dropoff_lat, o.dropoff_lng, o.ready_at,
             COALESCE(array_agg(f.rider_id) FILTER (WHERE f.rider_id IS NOT NULL), '{}') AS tried
        FROM orders o
-       LEFT JOIN offers f ON f.order_id = o.id AND f.status IN ('EXPIRED', 'CANCELLED')
-                         AND f.expires_at > now() - make_interval(secs => $2)
+       -- Riders left out: one who let an offer expire, for OFFER_RETRY_AFTER_SEC; one released from this order
+       -- (offline or no pickup in time; its offer is CANCELLED), for good, so no rider can hold it again and again.
+       LEFT JOIN offers f ON f.order_id = o.id
+                         AND (f.status = 'CANCELLED' OR (f.status = 'EXPIRED' AND f.expires_at > now() - make_interval(secs => $2)))
       WHERE o.status = 'READY' AND o.rider_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM offers p WHERE p.order_id = o.id AND p.status = 'PENDING')
       GROUP BY o.id
