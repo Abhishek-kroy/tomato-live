@@ -69,6 +69,7 @@ const SYSTEM: Actor = { id: '00000000-0000-0000-0000-000000000000', role: 'admin
  * Service-level timeouts, so an order nobody can complete does not stay open for ever:
  *   READY with no rider for UNASSIGNED_CANCEL_AFTER_SEC -> cancelled (no rider took it)
  *   PLACED and unpaid for UNPAID_CANCEL_AFTER_SEC      -> cancelled (like a payment session expiring)
+ *   ACCEPTED and not READY for STUCK_ACCEPTED_CANCEL_AFTER_SEC -> cancelled (the restaurant never finished it)
  *   PICKED_UP, rider offline, LOST_DELIVERY_CANCEL_AFTER_SEC after pickup -> cancelled (a lost delivery;
  *     ops get a long window to reach the rider first, and a rider who is still pinging is never cut off)
  * 0 turns a rule off.
@@ -80,8 +81,11 @@ export async function cancelStaleOrders(): Promise<number> {
      UNION ALL
      SELECT id, 'not paid within ' || $2::int || ' s' FROM orders
       WHERE $2::int > 0 AND status = 'PLACED' AND NOT paid AND created_at < now() - make_interval(secs => $2::int)
+     UNION ALL
+     SELECT id, 'not ready within ' || $3::int || ' s of being accepted' FROM orders
+      WHERE $3::int > 0 AND status = 'ACCEPTED' AND accepted_at < now() - make_interval(secs => $3::int)
      LIMIT 50`,
-    [config.UNASSIGNED_CANCEL_AFTER_SEC, config.UNPAID_CANCEL_AFTER_SEC],
+    [config.UNASSIGNED_CANCEL_AFTER_SEC, config.UNPAID_CANCEL_AFTER_SEC, config.STUCK_ACCEPTED_CANCEL_AFTER_SEC],
   );
   const lost = await pool.query<{ id: string; rider_id: string }>(
     `SELECT id, rider_id FROM orders

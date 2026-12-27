@@ -205,9 +205,14 @@ describe('service-level timeouts', () => {
     const fresh = (await placeOrder(app, solo)).json().id;
     await pool.query(`UPDATE orders SET ready_at = now() - interval '31 minutes' WHERE id = $1`, [unassigned]);
     await pool.query(`UPDATE orders SET created_at = now() - interval '61 minutes' WHERE id = $1`, [unpaid]);
+    const stuck = (await placeOrder(app, solo)).json().id;
+    await pay(app, stuck);
+    await setStatus(app, solo.restaurants[0].token, stuck, 'ACCEPTED');
+    await pool.query(`UPDATE orders SET accepted_at = now() - interval '121 minutes' WHERE id = $1`, [stuck]);
 
     const tick = await runDispatchTick();
-    expect(tick.autoCancelled).toBe(2);
+    expect(tick.autoCancelled).toBe(3);
+    expect((await findOrder(pool, stuck))!.cancel_reason).toBe('auto-cancelled: not ready within 7200 s of being accepted');
     expect((await findOrder(pool, unassigned))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: no rider accepted within 1800 s' });
     expect((await findOrder(pool, unpaid))!).toMatchObject({ status: 'CANCELLED', cancel_reason: 'auto-cancelled: not paid within 3600 s' });
     expect((await findOrder(pool, fresh))!.status).toBe('PLACED');
