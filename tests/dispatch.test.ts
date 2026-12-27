@@ -124,6 +124,16 @@ describe('dispatch under concurrency (M4)', () => {
     expect(after[1].rider_id).toBe(a.riders[0].id);
   });
 
+  // Found by the black-box breaker: one pickup Redis can't index (lat 86) made every tick fail, for every city.
+  it('an order whose pickup Redis rejects does not stop other orders being offered', async () => {
+    a = await makeActors(app, { riders: 2, restaurants: 2, customers: 1 }, 2);
+    const [bad, good] = await readyOrders(a, 2);
+    await pool.query(`UPDATE orders SET pickup_lat = 86 WHERE id = $1`, [bad]);
+    await runDispatchTick();
+    const offered = (await pool.query(`SELECT order_id FROM offers WHERE status = 'PENDING'`)).rows.map((r) => r.order_id);
+    expect(offered).toEqual([good]);
+  });
+
   it('batches two orders from the same restaurant going the same way to one rider', async () => {
     a = await makeActors(app, { riders: 3, restaurants: 1, customers: 1 }, 2);
     await readyOrders(a, 2); // same restaurant, same customer address

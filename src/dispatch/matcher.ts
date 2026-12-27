@@ -94,10 +94,20 @@ export function makeBatches(orders: ReadyOrder[]): Batch[] {
   return batches;
 }
 
+/** One batch whose rider search fails (e.g. a pickup Redis can't index) gets no riders this tick; the rest still dispatch. */
+async function nearbyOrNone(b: Batch, radiusKm: number): Promise<NearbyRider[]> {
+  try {
+    return await nearbyRiders(b.pickup, radiusKm, config.DISPATCH_MAX_CANDIDATES);
+  } catch (err) {
+    log.warn({ order_ids: b.orders.map((o) => o.id), pickup: b.pickup, err: (err as Error).message }, 'rider search failed for batch, skipped this tick');
+    return [];
+  }
+}
+
 /** Candidate riders per batch. In surge cells (demand/supply above the threshold) the radius widens. */
 async function findCandidates(batches: Batch[]): Promise<Map<Batch, NearbyRider[]>> {
   const out = new Map<Batch, NearbyRider[]>();
-  for (const b of batches) out.set(b, await nearbyRiders(b.pickup, config.DISPATCH_RADIUS_KM, config.DISPATCH_MAX_CANDIDATES));
+  for (const b of batches) out.set(b, await nearbyOrNone(b, config.DISPATCH_RADIUS_KM));
 
   if (config.SURGE_ENABLED) {
     const demand = new Map<string, number>();
@@ -114,7 +124,7 @@ async function findCandidates(batches: Batch[]): Promise<Map<Batch, NearbyRider[
       const ratio = (demand.get(cell) ?? 0) / Math.max(1, supply.get(cell)?.size ?? 0);
       if (ratio > config.SURGE_RATIO_THRESHOLD) {
         b.surge = true;
-        out.set(b, await nearbyRiders(b.pickup, config.DISPATCH_RADIUS_KM * config.SURGE_RADIUS_MULTIPLIER, config.DISPATCH_MAX_CANDIDATES));
+        out.set(b, await nearbyOrNone(b, config.DISPATCH_RADIUS_KM * config.SURGE_RADIUS_MULTIPLIER));
       }
     }
   }
