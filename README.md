@@ -34,6 +34,17 @@ riders, no rider carries more than their capacity, and customers watch the rider
 | Bonus: batching, surge-aware radius, rate limiting | Done, working on the live link |
 | Not built | Refund events on cancelling a paid order; road-network ETAs (ETA is straight-line × 1.3 plus a learned correction); admin approval for new restaurant and rider accounts; H3-partitioned matching is coded but off by default |
 
+### See the bonus features live
+
+`node scripts/bonus-demo.mjs https://tomato-live-d06d.onrender.com` shows, in about 40 requests:
+
+- **surge and batching:** the only rider is 6 km away (outside the 5 km radius); two READY orders both reach that rider
+  with `surge: true` and the same `batch_id`;
+- **rate limiting:** 21 support questions in a minute from one user; the 21st gets `429 RATE_LIMITED` (the questions
+  are empty, so the first 20 are cheap 400s and no AI call is made).
+
+Output of a live run: [benchmarks/bonus-demo-live-2026-12-27.txt](benchmarks/bonus-demo-live-2026-12-27.txt).
+
 ## Test logins
 
 There are no passwords: every caller uses a JWT. On the live link, get ready-made test accounts with tokens in one call:

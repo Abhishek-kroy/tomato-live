@@ -1,0 +1,8 @@
+1. Surge-aware assignment (and batching)
+   offer for order 72e2cea3-4913-4221-a59f-c83971aba7c6: surge=true, batch_id=788623b3-b5b4-44dc-a08b-2c70f1a690a6
+   offer for order e3fbea97-f76f-4a00-bb6e-d1891812cf4e: surge=true, batch_id=788623b3-b5b4-44dc-a08b-2c70f1a690a6
+   PASS: the only rider, 6 km away, got both orders with surge: true
+2. Rate limiting on POST /api/support/ask (20 per user per minute)
+   status counts: {"400":20,"429":1}
+   request 21 -> 429 {"error":{"code":"RATE_LIMITED","message":"Too many requests"}}
+   PASS: the limit returns 429 once it is used up
