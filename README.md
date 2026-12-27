@@ -60,7 +60,7 @@ Every setting is an environment variable, validated at startup; the full list wi
 ## Test
 
 ```bash
-npm test                    # 158 tests against real Postgres + Redis (also run by GitHub Actions on every push)
+npm test                    # 159 tests against real Postgres + Redis (also run by GitHub Actions on every push)
 npm run simulate            # 100 moving riders, 200 orders against a running server
 node scripts/verify-live.mjs https://tomato-live-d06d.onrender.com   # every checklist row, against a live server
 npx tsx scripts/benchmark-ai.ts   # each AI provider on every order status: latency + grounding, saved to benchmarks/
