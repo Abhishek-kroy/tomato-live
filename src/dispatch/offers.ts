@@ -5,7 +5,7 @@ import { pool, withTx } from '../db/pool.js';
 import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
 import { logEvent, type OrderRow } from '../orders/service.js';
-import { publish } from '../tracking/publish.js';
+import { notifyOrderChanged } from '../tracking/notify.js';
 import { moduleLogger } from '../logger.js';
 
 const log = moduleLogger('offers');
@@ -37,10 +37,13 @@ export async function listOffers(actor: Actor, riderId: string) {
  *   1. the offer must still be PENDING and not past expires_at   -> else 409 OFFER_EXPIRED / OFFER_NOT_PENDING
  *   2. the rider must have a free slot (active_orders < capacity) -> else 409 RIDER_AT_CAPACITY
  *   3. the order must still have no rider                        -> else 409 ALREADY_ASSIGNED
+ * Lock order is order -> offer -> rider, the same as a status change (order -> offers -> rider),
+ * so an accept racing a cancel waits for it instead of deadlocking.
  */
 export async function acceptOffer(actor: Actor, riderId: string, offerId: string): Promise<OrderRow> {
   assertSelf(actor, riderId);
   const order = await withTx(async (c) => {
+    await c.query('SELECT 1 FROM orders WHERE id = (SELECT order_id FROM offers WHERE id = $1 AND rider_id = $2) FOR UPDATE', [offerId, riderId]);
     const offer = await c.query<{ order_id: string }>(
       `UPDATE offers SET status = 'ACCEPTED', responded_at = now()
         WHERE id = $1 AND rider_id = $2 AND status = 'PENDING' AND expires_at > now()
@@ -72,7 +75,8 @@ export async function acceptOffer(actor: Actor, riderId: string, offerId: string
   });
 
   await redis.sadd(riderOrdersKey(riderId), order.id);
-  await publish(order.id, { type: 'status', status: order.status, rider_id: riderId, at: new Date().toISOString() });
+  // Assignment changes the ETA leg (waiting for a rider -> rider heading to the restaurant).
+  await notifyOrderChanged(order);
   log.info({ order_id: order.id, rider_id: riderId, offer_id: offerId }, 'offer accepted, rider assigned');
   return order;
 }
