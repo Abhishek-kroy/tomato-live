@@ -4,14 +4,13 @@ import type { Actor } from '../auth.js';
 import { AppError, conflict, forbidden, notFound } from '../errors.js';
 import { pool, withTx, type Db } from '../db/pool.js';
 import { addToOutbox } from '../outbox/outbox.js';
-import { publish } from '../tracking/publish.js';
 import { redis } from '../redis.js';
 import { riderOrdersKey } from '../locations/store.js';
 import type { Point } from '../geo.js';
 import { config } from '../config.js';
-import { snapshot } from '../tracking/snapshot.js';
+import { notifyOrderChanged } from '../tracking/notify.js';
 import { learnResidual, travelSec } from '../tracking/eta.js';
-import { findTransition, STATUS_TIMESTAMP, type Status } from './stateMachine.js';
+import { findTransition, STATUS_TIMESTAMP, TRANSITIONS, type Status } from './stateMachine.js';
 import { moduleLogger } from '../logger.js';
 
 const log = moduleLogger('orders');
@@ -180,8 +179,8 @@ export function startIdempotencyReaper(): () => Promise<void> {
 
 // ---------- Status changes ----------
 
-/** Releases a rider's slot for an order (on delivery or cancellation). Runs inside the caller's transaction. */
-async function releaseRider(c: pg.PoolClient, riderId: string) {
+/** Releases a rider's slot for an order (on delivery, cancellation or an offline release). Runs inside the caller's transaction. */
+export async function releaseRider(c: pg.PoolClient, riderId: string) {
   await c.query('UPDATE riders SET active_orders = active_orders - 1 WHERE id = $1 AND active_orders > 0', [riderId]);
 }
 
@@ -190,12 +189,20 @@ export async function changeStatus(actor: Actor, orderId: string, to: Status, re
     const o = await findOrder(c, orderId, true);
     if (!o || !canView(actor, o)) throw notFound('Order');
 
+    // A role that may never set this status gets 403 whatever the current status is; otherwise an
+    // impossible move is 409 and a move this role may not make from here is 403.
+    if (!TRANSITIONS.some((x) => x.to === to && x.roles.includes(actor.role))) {
+      throw forbidden(`Role ${actor.role} cannot move an order to ${to}`);
+    }
     const t = findTransition(o.status, to);
     if (!t) {
       throw conflict('INVALID_TRANSITION', `Cannot move an order from ${o.status} to ${to}`, { from: o.status, to });
     }
     if (!t.roles.includes(actor.role)) {
       throw forbidden(`Role ${actor.role} cannot move an order from ${o.status} to ${to}`);
+    }
+    if (o.status === 'READY' && to === 'CANCELLED' && o.rider_id && actor.role !== 'admin') {
+      throw conflict('RIDER_ASSIGNED', 'A rider is on the way to collect this order; contact support to cancel it');
     }
     if (to === 'ACCEPTED' && !o.paid) {
       throw conflict('PAYMENT_REQUIRED', 'The restaurant can accept the order only after payment succeeds');
@@ -238,10 +245,8 @@ export async function changeStatus(actor: Actor, orderId: string, to: Status, re
     await learnResidual(dropoff, predicted, actual);
     log.debug({ order_id: orderId, predicted_sec: Math.round(predicted), actual_sec: Math.round(actual) }, 'eta model updated from delivery');
   }
-  await publish(orderId, { type: 'status', status: updated.status, rider_id: updated.rider_id, at: new Date().toISOString() });
-  // A status change changes the ETA (e.g. READY ends the prep wait), so send a fresh one now, not at the next ping.
-  const { eta } = await snapshot(updated);
-  if (eta) await publish(orderId, { type: 'eta', ...eta });
+  // A status change changes the ETA (e.g. READY ends the prep wait), so a fresh one goes out with it.
+  await notifyOrderChanged(updated);
   log.info({ order_id: orderId, to, by_role: actor.role, by_id: actor.id, rider_id: updated.rider_id, reason }, 'order status changed');
   return updated;
 }

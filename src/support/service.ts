@@ -82,7 +82,7 @@ export async function ask(actor: Actor, question: string, orderId?: string) {
 /** Ops view: active orders grouped by classified delay reason. */
 export async function delayReport() {
   const r = await pool.query<OrderRow>(`SELECT * FROM orders WHERE status NOT IN ('DELIVERED', 'CANCELLED') ORDER BY created_at LIMIT 1000`);
-  const rows = await Promise.all(r.rows.map(async (o) => ({ order_id: o.id, status: o.status, ...(await delayFor(o)) })));
+  const rows = await Promise.all(r.rows.map(async (o) => ({ order_id: o.id, status: o.status, ...(await delayFor(o, 'ops')) })));
   const counts: Record<string, number> = {};
   for (const row of rows) counts[row.reason] = (counts[row.reason] ?? 0) + 1;
   return { counts, delayed: rows.filter((x) => x.reason !== 'ON_TIME') };

@@ -18,6 +18,7 @@ export default defineConfig({
       WEBHOOK_SECRET: 'whsec_aiopen_r2_test',
       GEMINI_API_KEYS: '',
       GROQ_API_KEYS: '',
+      RIDER_RELEASE_GRACE_SEC: '0',
     },
   },
 });

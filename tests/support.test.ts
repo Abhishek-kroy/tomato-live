@@ -47,10 +47,19 @@ describe('delay classifier', () => {
     [{ ...base, status: 'ACCEPTED', created_at: ago(3000), accepted_at: ago(2000) }, 'RESTAURANT_SLOW'],
     [{ ...base, status: 'READY', created_at: ago(3000), ready_at: ago(300) }, 'NO_RIDER_AVAILABLE'],
     [{ ...base, status: 'READY', rider_id: 'r', created_at: ago(100), ready_at: ago(60), riderAt: { lat: 13.1, lng: 77.59 } }, 'RIDER_FAR'],
-    [{ ...base, status: 'PICKED_UP', rider_id: 'r', created_at: ago(5000), picked_up_at: ago(4000) }, 'IN_TRANSIT_SLOW'],
+    [{ ...base, status: 'PICKED_UP', rider_id: 'r', created_at: ago(5000), picked_up_at: ago(4000), riderAt: { lat: 12.975, lng: 77.595 } }, 'IN_TRANSIT_SLOW'],
+    [{ ...base, status: 'READY', rider_id: 'r', created_at: ago(100), ready_at: ago(60), riderAt: null }, 'RIDER_OFFLINE'],
+    [{ ...base, status: 'PICKED_UP', rider_id: 'r', created_at: ago(100), picked_up_at: ago(60), riderAt: null }, 'RIDER_OFFLINE'],
+    [{ ...base, status: 'PLACED', paid: false, created_at: ago(5) }, 'PAYMENT_PENDING'], // the customer is told at once
     [{ ...base, status: 'READY', created_at: ago(100), ready_at: ago(10) }, 'ON_TIME'],
   ])('classifies %#', (input, reason) => {
     expect(classifyDelay(input as never).reason).toBe(reason);
+  });
+
+  it('flags an unpaid order for ops only after DELAY_PAYMENT_PENDING_SEC', () => {
+    const fresh = { ...base, status: 'PLACED', paid: false, created_at: ago(5) };
+    expect(classifyDelay(fresh as never, Date.now(), 'ops').reason).toBe('ON_TIME');
+    expect(classifyDelay({ ...fresh, created_at: ago(600) } as never, Date.now(), 'ops').reason).toBe('PAYMENT_PENDING');
   });
 });
 

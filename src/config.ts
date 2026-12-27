@@ -46,6 +46,8 @@ const schema = z.object({
   OFFER_TTL_SEC: int.positive().default(30),
   // A rider who let an order's offer expire is skipped for that order this long, then may be offered it again.
   OFFER_RETRY_AFTER_SEC: int.min(0).default(120),
+  // After a start, wait this long before releasing orders of riders who look offline (Redis starts empty).
+  RIDER_RELEASE_GRACE_SEC: int.min(0).default(60),
   DISPATCH_PARTITION_H3_RES: int.min(0).max(15).default(0),
   OUTBOX_POLL_MS: int.positive().default(200),
   OUTBOX_BATCH_SIZE: int.positive().default(100),

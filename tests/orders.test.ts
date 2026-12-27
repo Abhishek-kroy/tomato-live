@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { config } from '../src/config.js';
 import { pool } from '../src/db/pool.js';
 import { reapIdempotencyKeys } from '../src/orders/service.js';
+import { STATUSES, TRANSITIONS } from '../src/orders/stateMachine.js';
 import { auth, makeActors, pay, placeOrder, setStatus, setup, signedWebhook, teardown, type Actors } from './helpers.js';
 
 let app: FastifyInstance;
@@ -87,7 +88,7 @@ describe('state machine (M2) and payment gate (M6)', () => {
 
   it('rejects illegal transitions', async () => {
     const order = (await placeOrder(app, a)).json();
-    const res = await setStatus(app, a.restaurants[0].token, order.id, 'DELIVERED');
+    const res = await setStatus(app, a.admins![0].token, order.id, 'DELIVERED');
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toMatchObject({ code: 'INVALID_TRANSITION', details: { from: 'PLACED', to: 'DELIVERED' } });
   });
@@ -110,6 +111,42 @@ describe('state machine (M2) and payment gate (M6)', () => {
     const res = await setStatus(app, a.customers[0].token, order.id, 'CANCELLED');
     expect(res.statusCode).toBe(403);
     expect((await setStatus(app, a.admins![0].token, order.id, 'CANCELLED')).json().status).toBe('CANCELLED');
+  });
+
+  it('answers 403 when the role may never set that status, whatever the current one', async () => {
+    const order = (await placeOrder(app, a)).json();
+    const res = await setStatus(app, a.customers[0].token, order.id, 'READY');
+    expect(res.statusCode).toBe(403);
+  });
+
+  it('lets the customer or restaurant cancel a READY order only while no rider is assigned', async () => {
+    const ready = async () => {
+      const order = (await placeOrder(app, a)).json();
+      await pay(app, order.id);
+      await setStatus(app, a.restaurants[0].token, order.id, 'ACCEPTED');
+      await setStatus(app, a.restaurants[0].token, order.id, 'READY');
+      return order.id as string;
+    };
+    const free = await ready();
+    expect((await setStatus(app, a.customers[0].token, free, 'CANCELLED')).json().status).toBe('CANCELLED');
+    const free2 = await ready();
+    expect((await setStatus(app, a.restaurants[0].token, free2, 'CANCELLED')).json().status).toBe('CANCELLED');
+
+    const taken = await ready();
+    await pool.query(`UPDATE orders SET rider_id = $1, assigned_at = now() WHERE id = $2`, [a.riders[0].id, taken]);
+    await pool.query(`UPDATE riders SET active_orders = 1 WHERE id = $1`, [a.riders[0].id]);
+    const res = await setStatus(app, a.customers[0].token, taken, 'CANCELLED');
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('RIDER_ASSIGNED');
+    // Ops can still cancel; the rider's slot is freed.
+    expect((await setStatus(app, a.admins![0].token, taken, 'CANCELLED')).json().status).toBe('CANCELLED');
+    expect((await pool.query(`SELECT active_orders FROM riders WHERE id = $1`, [a.riders[0].id])).rows[0].active_orders).toBe(0);
+  });
+
+  it('gives every status before DELIVERED a way out (no order can be stuck)', () => {
+    for (const s of STATUSES.filter((x) => x !== 'DELIVERED' && x !== 'CANCELLED')) {
+      expect(TRANSITIONS.some((t) => t.from === s && t.to === 'CANCELLED'), s).toBe(true);
+    }
   });
 });
 

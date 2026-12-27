@@ -1,0 +1,133 @@
+// Liveness: every order keeps moving. Black-box testing found a paid order stuck for good when its
+// rider accepted and then went silent. These tests cover the "actor goes silent" cases, plus the
+// accept-vs-cancel lock order and the ETA sent on assignment.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { pool } from '../src/db/pool.js';
+import { redis, createRedis } from '../src/redis.js';
+import { runDispatchTick } from '../src/dispatch/matcher.js';
+import { orderChannel } from '../src/tracking/publish.js';
+import { delayFor } from '../src/support/tools.js';
+import { findOrder } from '../src/orders/service.js';
+import { auth, makeActors, pay, placeOrder, setStatus, setup, teardown, type Actors } from './helpers.js';
+
+let app: FastifyInstance;
+beforeAll(async () => {
+  app = await setup();
+});
+afterAll(() => teardown(app));
+
+let area = 0;
+async function actors(riders: number): Promise<Actors> {
+  area++;
+  const near = { lat: -60 + ((area * 7) % 120), lng: -100 + area * 0.5 }; // a separate area per call
+  const res = await app.inject({ method: 'POST', url: '/api/eval/actors', headers: { 'x-eval-admin-secret': process.env.EVAL_ADMIN_SECRET ?? '' }, payload: { riders, restaurants: 1, customers: 1, admins: 1, near, rider_capacity: 2 } });
+  return res.json();
+}
+
+async function readyOrder(a: Actors): Promise<string> {
+  const order = (await placeOrder(app, a)).json();
+  await pay(app, order.id);
+  await setStatus(app, a.restaurants[0].token, order.id, 'ACCEPTED');
+  await setStatus(app, a.restaurants[0].token, order.id, 'READY');
+  return order.id;
+}
+
+const pendingOffer = async (orderId: string) =>
+  (await pool.query(`SELECT id, rider_id FROM offers WHERE order_id = $1 AND status = 'PENDING'`, [orderId])).rows[0];
+const accept = (a: Actors, riderId: string, offerId: string) => {
+  const rider = a.riders.find((r) => r.id === riderId)!;
+  return app.inject({ method: 'POST', url: `/api/riders/${riderId}/offers/${offerId}/accept`, headers: auth(rider.token) });
+};
+const goSilent = (riderId: string) => redis.zadd('riders:lastseen', Date.now() - 120_000, riderId);
+
+describe('an assigned rider who goes offline', () => {
+  it('before pickup: the order is released and offered to another rider; the slot is freed', async () => {
+    const a = await actors(2);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    expect((await accept(a, offer.rider_id, offer.id)).statusCode).toBe(200);
+
+    await goSilent(offer.rider_id);
+    const tick = await runDispatchTick();
+    expect(tick.released).toBe(1);
+
+    const o = await findOrder(pool, id);
+    expect(o).toMatchObject({ status: 'READY', rider_id: null });
+    const rider = (await pool.query(`SELECT active_orders FROM riders WHERE id = $1`, [offer.rider_id])).rows[0];
+    expect(rider.active_orders).toBe(0);
+    const next = await pendingOffer(id);
+    expect(next.rider_id).not.toBe(offer.rider_id); // the silent rider is not offered it again
+    // The released rider can no longer pick it up.
+    const silent = a.riders.find((r) => r.id === offer.rider_id)!;
+    expect((await setStatus(app, silent.token, id, 'PICKED_UP')).statusCode).toBeGreaterThanOrEqual(400);
+  });
+
+  it('after pickup: nothing is released, the delay reason says so, and ops can close it', async () => {
+    const a = await actors(1);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    await accept(a, offer.rider_id, offer.id);
+    const rider = a.riders[0];
+    expect((await setStatus(app, rider.token, id, 'PICKED_UP')).statusCode).toBe(200);
+
+    await goSilent(rider.id);
+    await redis.zrem('riders:geo', rider.id); // what the offline sweeper does
+    expect((await runDispatchTick()).released).toBe(0);
+    const o = (await findOrder(pool, id))!;
+    expect(o.rider_id).toBe(rider.id);
+    expect((await delayFor(o)).reason).toBe('RIDER_OFFLINE');
+    expect((await setStatus(app, a.admins![0].token, id, 'CANCELLED')).json().status).toBe('CANCELLED');
+    expect((await pool.query(`SELECT active_orders FROM riders WHERE id = $1`, [rider.id])).rows[0].active_orders).toBe(0);
+  });
+
+  it('a rider who keeps pinging is never released', async () => {
+    const a = await actors(1);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+    await accept(a, offer.rider_id, offer.id);
+    expect((await runDispatchTick()).released).toBe(0);
+    expect((await findOrder(pool, id))!.rider_id).toBe(offer.rider_id);
+  });
+});
+
+describe('tracking on assignment', () => {
+  it('sends a status and a fresh eta when a rider accepts', async () => {
+    const a = await actors(1);
+    const id = await readyOrder(a);
+    await runDispatchTick();
+    const offer = await pendingOffer(id);
+
+    const sub = createRedis();
+    const events: { type: string; leg?: string }[] = [];
+    await sub.subscribe(orderChannel(id));
+    sub.on('message', (_c, m) => events.push(JSON.parse(m)));
+    await accept(a, offer.rider_id, offer.id);
+    await new Promise((r) => setTimeout(r, 200));
+    await sub.quit();
+    expect(events.map((e) => e.type)).toEqual(['status', 'eta']);
+    expect(events[1].leg).toBe('to_restaurant');
+  });
+});
+
+describe('accept racing a cancel', () => {
+  it('never deadlocks or fails: one wins, the other gets a clean 4xx', async () => {
+    for (let i = 0; i < 10; i++) {
+      const a = await actors(1);
+      const id = await readyOrder(a);
+      await runDispatchTick();
+      const offer = await pendingOffer(id);
+      const [acc, can] = await Promise.all([accept(a, offer.rider_id, offer.id), setStatus(app, a.admins![0].token, id, 'CANCELLED')]);
+      expect(acc.statusCode).toBeLessThan(500);
+      expect(can.statusCode).toBeLessThan(500);
+      const o = (await findOrder(pool, id))!;
+      const rider = (await pool.query(`SELECT active_orders FROM riders WHERE id = $1`, [offer.rider_id])).rows[0];
+      // Whatever the order of events, a cancelled order holds no rider slot.
+      if (o.status === 'CANCELLED') expect(rider.active_orders).toBe(0);
+      else expect(rider.active_orders).toBe(1);
+    }
+  });
+});

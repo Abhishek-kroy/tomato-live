@@ -16,11 +16,16 @@ export const TRANSITIONS: Transition[] = [
   { from: 'ACCEPTED', to: 'READY', roles: ['restaurant', 'admin'] }, // triggers dispatch via the outbox
   { from: 'READY', to: 'PICKED_UP', roles: ['rider', 'admin'] }, // only the assigned rider
   { from: 'PICKED_UP', to: 'DELIVERED', roles: ['rider', 'admin'] },
-  // Cancellation rules: the customer can cancel until the restaurant accepts;
-  // the restaurant until the food is ready; ops (admin) until pickup. Nobody after pickup.
+  // Cancellation rules. Every status before DELIVERED has a way out, so no order can be stuck:
+  //   PLACED    customer, restaurant, admin
+  //   ACCEPTED  restaurant, admin (the kitchen has started)
+  //   READY     customer and restaurant only while no rider is assigned (guard in service); admin always.
+  //             A rider who goes offline is released by the dispatcher, so the order never waits on them.
+  //   PICKED_UP admin only: a lost delivery (the rider vanished with the food) is closed by ops.
   { from: 'PLACED', to: 'CANCELLED', roles: ['customer', 'restaurant', 'admin'] },
   { from: 'ACCEPTED', to: 'CANCELLED', roles: ['restaurant', 'admin'] },
-  { from: 'READY', to: 'CANCELLED', roles: ['admin'] },
+  { from: 'READY', to: 'CANCELLED', roles: ['customer', 'restaurant', 'admin'] },
+  { from: 'PICKED_UP', to: 'CANCELLED', roles: ['admin'] },
 ];
 
 export function findTransition(from: Status, to: Status): Transition | undefined {

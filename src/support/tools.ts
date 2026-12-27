@@ -6,7 +6,7 @@ import { canView, findOrder, type OrderRow } from '../orders/service.js';
 import { snapshot } from '../tracking/snapshot.js';
 import { getLocation } from '../locations/store.js';
 import { haversineKm } from '../geo.js';
-import { classifyDelay, type Delay } from './delay.js';
+import { classifyDelay, type Audience, type Delay } from './delay.js';
 
 export const TOOL_DECLARATIONS = [
   {
@@ -49,7 +49,7 @@ export const STATUS_WORDS: Record<string, string> = {
 
 const minutesSince = (d: Date | null) => (d ? Math.round((Date.now() - d.getTime()) / 60000) : null);
 
-export async function delayFor(o: OrderRow): Promise<Delay> {
+export async function delayFor(o: OrderRow, audience: Audience = 'customer'): Promise<Delay> {
   const prep = await pool.query<{ prep_time_sec: number }>('SELECT prep_time_sec FROM restaurants WHERE id = $1', [o.restaurant_id]);
   return classifyDelay({
     status: o.status,
@@ -63,7 +63,7 @@ export async function delayFor(o: OrderRow): Promise<Delay> {
     pickup: { lat: o.pickup_lat, lng: o.pickup_lng },
     dropoff: { lat: o.dropoff_lat, lng: o.dropoff_lng },
     riderAt: o.rider_id ? await getLocation(o.rider_id) : null,
-  });
+  }, Date.now(), audience);
 }
 
 export async function runTool(actor: Actor, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
