@@ -15,13 +15,14 @@ function normaliseOrderBody(raw: unknown) {
     (b.lat !== undefined && b.lng !== undefined ? { lat: b.lat, lng: b.lng } : undefined);
   return {
     restaurant_id: b.restaurant_id ?? b.restaurantId,
+    // Anything but a list (or no items at all) is left as it is, so the schema rejects it.
     items: Array.isArray(b.items)
-      ? b.items.map((i: Record<string, any>) => ({
-          name: i.name ?? i.item ?? i.id ?? 'item',
-          quantity: i.quantity ?? i.qty ?? 1,
-          price: i.price ?? i.unit_price ?? i.unitPrice ?? 0,
-        }))
-      : [],
+      ? b.items.map((i: unknown) => {
+          if (!i || typeof i !== 'object') return i;
+          const it = i as Record<string, any>;
+          return { name: it.name ?? it.item ?? it.id ?? 'item', quantity: it.quantity ?? it.qty ?? 1, price: it.price ?? it.unit_price ?? it.unitPrice ?? 0 };
+        })
+      : b.items,
     total: b.total ?? b.amount,
     dropoff: drop ? { lat: drop.lat ?? drop.latitude, lng: drop.lng ?? drop.longitude ?? drop.lon } : undefined,
   };

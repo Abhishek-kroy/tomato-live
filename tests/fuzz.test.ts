@@ -112,6 +112,26 @@ describe('schema fuzzing: no bad value is a 500', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('items that are not a list are rejected, not read as no items', async () => {
+    for (const items of ['x', 123, { a: 1 }, null, true]) {
+      const res = await app.inject({
+        method: 'POST', url: '/api/orders',
+        headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+        payload: { restaurant_id: a.restaurants[0].id, items, total: 100 },
+      });
+      expect(res.statusCode, JSON.stringify(items)).toBe(400);
+    }
+  });
+
+  it('a name with a bidi override is rejected', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': randomUUID() },
+      payload: { restaurant_id: a.restaurants[0].id, items: [{ name: '\u202Egnp.exe', quantity: 1, price: 10 }] },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('an empty-string price is not read as 0', async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/orders',

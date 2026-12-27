@@ -9,8 +9,9 @@ export const idParam = z.object({ id: z.uuid() });
 // characters (and DEL) have no place in a name or an id. Multiline text (a question, a cancel reason)
 // may still contain tab and newline.
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
-const CONTROL = /[\u0000-\u001f\u007f]/;
-const CONTROL_MULTILINE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+// Also bidi controls (U+200E/F, U+202A-E, U+2066-9): they can make text display differently from what it is.
+const CONTROL = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const CONTROL_MULTILINE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 /** A trimmed, non-empty string of at most `max` characters with no control characters. */
 export const text = (max: number, opts: { multiline?: boolean } = {}) =>
