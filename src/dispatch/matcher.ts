@@ -13,7 +13,7 @@ import { config } from '../config.js';
 import { pool } from '../db/pool.js';
 import { redis } from '../redis.js';
 import { angleBetweenDeg, bearingDeg, haversineKm, type Point } from '../geo.js';
-import { nearbyRiders, type NearbyRider } from '../locations/store.js';
+import { getLocations, nearbyRiders, type NearbyRider } from '../locations/store.js';
 import { travelSec } from '../tracking/eta.js';
 import { hungarian, INFEASIBLE } from './hungarian.js';
 import { moduleLogger } from '../logger.js';
@@ -126,6 +126,8 @@ async function addToOpenBatches(orders: ReadyOrder[]): Promise<{ attached: Set<s
   const seen = await redis.zmscore('riders:lastseen', ...riderIds);
   const cutoff = Date.now() - config.RIDER_OFFLINE_AFTER_SEC * 1000;
   const online = new Set(riderIds.filter((_, i) => seen[i] !== null && Number(seen[i]) >= cutoff));
+  const positions = new Map<string, Point | null>();
+  (await getLocations(riderIds)).forEach((p, i) => positions.set(riderIds[i], p));
 
   let offered = 0;
   for (const order of orders) {
@@ -134,6 +136,10 @@ async function addToOpenBatches(orders: ReadyOrder[]): Promise<{ attached: Set<s
       if (!online.has(riderId) || order.triedRiders.has(riderId)) continue;
       if (held.length >= config.BATCH_MAX_SIZE || (slots.get(riderId)?.freeSlots ?? 0) <= 0) continue;
       if (!held.every((leg) => canShareTrip(leg, order))) continue;
+      // The rider must be within the normal dispatch radius of this pickup now, not only hold an order from there
+      // (found by the black-box breaker: a rider 100 km away got the second order while a free rider was 55 m away).
+      const at = positions.get(riderId);
+      if (!at || haversineKm(at, order.pickup) > config.DISPATCH_RADIUS_KM) continue;
       const km = haversineKm(held[0].pickup, order.pickup);
       if (!best || km < best.km) best = { riderId, km };
     }

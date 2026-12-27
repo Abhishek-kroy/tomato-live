@@ -91,6 +91,25 @@ describe('sequential batching', () => {
     // Normal matching may still pick the same nearby rider, as a separate (unbatched) offer.
   });
 
+  it('does not add to a rider who has since moved outside the dispatch radius', async () => {
+    const a = await actors(2);
+    const first = await readyOrder(a);
+    await runDispatchTick();
+    const offerA = await offerOf(first);
+    expect((await accept(a, offerA.rider_id, offerA.id)).statusCode).toBe(200);
+    const far = a.riders.find((r) => r.id === offerA.rider_id)!;
+    const near = a.riders.find((r) => r.id !== offerA.rider_id)!;
+    const pickup = (await pool.query(`SELECT pickup_lat AS lat, pickup_lng AS lng FROM orders WHERE id = $1`, [first])).rows[0];
+    await app.inject({ method: 'POST', url: `/api/riders/${far.id}/location`, headers: auth(far.token), payload: { lat: pickup.lat + 0.9, lng: pickup.lng } });
+    await app.inject({ method: 'POST', url: `/api/riders/${near.id}/location`, headers: auth(near.token), payload: { lat: pickup.lat + 0.0005, lng: pickup.lng } });
+
+    const second = await readyOrder(a);
+    await runDispatchTick();
+    const offerB = await offerOf(second);
+    expect(offerB.rider_id).toBe(near.id);
+    expect(offerB.batch_id).toBeNull();
+  });
+
   it('does not batch an order going the opposite way', async () => {
     const a = await actors(2);
     const first = await readyOrder(a);
