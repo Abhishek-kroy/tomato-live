@@ -83,7 +83,8 @@ export async function orderRoutes(app: FastifyInstance) {
     schema: {
       tags: ['orders'],
       summary: 'Place an order. The Idempotency-Key header is required; a retry with the same key returns the same order.',
-      headers: z.object({ 'idempotency-key': z.string().min(1).max(200) }),
+      // Printable ASCII only (the IETF Idempotency-Key draft makes the key a structured-field string).
+      headers: z.object({ 'idempotency-key': z.string().min(1).max(200).regex(/^[\x20-\x7e]+$/, 'Printable ASCII only') }),
       body: createBody,
     },
   }, async (req, reply) => {

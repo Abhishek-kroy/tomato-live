@@ -123,6 +123,20 @@ describe('schema fuzzing: no bad value is a 500', () => {
     }
   });
 
+  it('an Idempotency-Key with a control character is rejected', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/api/orders',
+      headers: { ...auth(a.customers[0].token), 'idempotency-key': 'a\tb' },
+      payload: { restaurant_id: a.restaurants[0].id, items: [{ name: 'Dosa', quantity: 1, price: 10 }] },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('a name of only zero-width spaces is rejected', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/auth/register', payload: { role: 'customer', name: '\u200b\u200b' } });
+    expect(res.statusCode).toBe(400);
+  });
+
   it('a name with a bidi override is rejected', async () => {
     const res = await app.inject({
       method: 'POST', url: '/api/orders',

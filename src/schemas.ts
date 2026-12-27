@@ -8,6 +8,7 @@ export const idParam = z.object({ id: z.uuid() });
 // Postgres text cannot hold NUL, and a lone UTF-16 surrogate is not valid UTF-8. Other C0 control
 // characters (and DEL) have no place in a name or an id. Multiline text (a question, a cancel reason)
 // may still contain tab and newline.
+const VISIBLE = /[^\s\u200b-\u200d\u2060\ufeff]/;
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 // Also bidi controls (U+200E/F, U+202A-E, U+2066-9): they can make text display differently from what it is.
 const CONTROL = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
@@ -20,7 +21,9 @@ export const text = (max: number, opts: { multiline?: boolean } = {}) =>
     .trim()
     .min(1)
     .max(max)
-    .refine((s) => !(opts.multiline ? CONTROL_MULTILINE : CONTROL).test(s) && !LONE_SURROGATE.test(s), 'Invalid characters');
+    .refine((s) => !(opts.multiline ? CONTROL_MULTILINE : CONTROL).test(s) && !LONE_SURROGATE.test(s), 'Invalid characters')
+    // At least one visible character: a name of only zero-width spaces would show as nothing.
+    .refine((s) => VISIBLE.test(s), 'Must contain a visible character');
 
 /**
  * A number, also accepted as a numeric string ("12", "1e3") because the brief fixes no body format.
