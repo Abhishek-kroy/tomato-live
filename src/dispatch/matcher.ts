@@ -1,10 +1,11 @@
 // One dispatch tick (rolling-horizon batched matching, after Reyes et al. 2018 and FoodMatch 2021):
 //   1. expire offers older than OFFER_TTL_SEC, so those orders go back into the pool
 //   2. load READY orders that have no rider and no live offer
-//   3. group orders into batches (same pickup area, same direction)
-//   4. find candidate riders near each batch (wider radius in surge areas)
-//   5. solve a min-cost assignment of batches to riders (Hungarian algorithm)
-//   6. write one offer per order; partial unique indexes reject any offer that would double-book
+//   3. sequential batching: add an order to a rider who already holds an unpicked order it can share a trip with
+//   4. group the rest into batches (same pickup area, same direction)
+//   5. find candidate riders near each batch (wider radius in surge areas)
+//   6. solve a min-cost assignment of batches to riders (Hungarian algorithm)
+//   7. write one offer per order; partial unique indexes reject any offer that would double-book
 // Correctness never depends on this file: the accept transaction in offers.ts enforces the invariants.
 import { randomUUID } from 'node:crypto';
 import { latLngToCell } from 'h3-js';
@@ -32,8 +33,16 @@ export async function runDispatchTick(): Promise<TickResult> {
     `UPDATE offers SET status = 'EXPIRED', responded_at = now() WHERE status = 'PENDING' AND expires_at <= now()`,
   );
 
-  const orders = await loadDispatchableOrders();
-  if (orders.length === 0) return { expired: expired.rowCount ?? 0, pending: 0, offered: 0 };
+  const all = await loadDispatchableOrders();
+  if (all.length === 0) return { expired: expired.rowCount ?? 0, pending: 0, offered: 0 };
+
+  let offered = 0;
+  let orders = all;
+  if (config.BATCHING_ENABLED) {
+    const seq = await addToOpenBatches(all);
+    offered += seq.offered;
+    orders = all.filter((o) => !seq.attached.has(o.id));
+  }
 
   const batches = config.BATCHING_ENABLED ? makeBatches(orders) : orders.map((o) => ({ orders: [o], pickup: o.pickup, surge: false }));
   const candidates = await findCandidates(batches);
@@ -43,11 +52,10 @@ export async function runDispatchTick(): Promise<TickResult> {
     candidates.set(b, riders.filter((r) => (slots.get(r.riderId)?.freeSlots ?? 0) > 0).slice(0, config.DISPATCH_MAX_CANDIDATES));
   }
 
-  let offered = 0;
   for (const group of partition(batches)) {
     offered += await assignGroup(group, candidates, slots);
   }
-  return { expired: expired.rowCount ?? 0, pending: orders.length, offered };
+  return { expired: expired.rowCount ?? 0, pending: all.length, offered };
 }
 
 async function loadDispatchableOrders(): Promise<ReadyOrder[]> {
@@ -73,6 +81,81 @@ async function loadDispatchableOrders(): Promise<ReadyOrder[]> {
   }));
 }
 
+type Leg = { pickup: Point; dropoff: Point; readyAt: Date };
+
+/** Two orders can share one trip: pickups close, ready close in time, drop-offs in a similar direction. */
+function canShareTrip(a: Leg, b: Leg): boolean {
+  const closePickup = haversineKm(a.pickup, b.pickup) <= config.BATCH_MAX_PICKUP_KM;
+  const closeInTime = Math.abs(a.readyAt.getTime() - b.readyAt.getTime()) <= config.BATCH_WINDOW_SEC * 1000;
+  const sameWay = angleBetweenDeg(bearingDeg(a.pickup, a.dropoff), bearingDeg(b.pickup, b.dropoff)) <= config.BATCH_MAX_ANGLE_DEG;
+  return closePickup && closeInTime && sameWay;
+}
+
+type OpenLeg = Leg & { offerId: string; batchId: string | null };
+
+/**
+ * Sequential batching. An order that turns READY a little after another one from the same place would never meet
+ * it in one tick, because the first is offered within about a second. So, as Uber Eats offers batches to a courier
+ * "one after another" and FoodMatch keeps an assigned order open to change until pickup, a new order is offered to
+ * a rider who already holds an unpicked order (pending offer, or accepted and not picked up) it can share a trip
+ * with, if the rider has a free slot and is under BATCH_MAX_SIZE. Both offers get the same batch_id.
+ * The accept transaction still enforces capacity, so this can't overbook a rider.
+ */
+async function addToOpenBatches(orders: ReadyOrder[]): Promise<{ attached: Set<string>; offered: number }> {
+  const attached = new Set<string>();
+  const r = await pool.query<{ offer_id: string; rider_id: string; batch_id: string | null; pickup_lat: number; pickup_lng: number; dropoff_lat: number; dropoff_lng: number; ready_at: Date }>(
+    `SELECT f.id AS offer_id, f.rider_id, f.batch_id, o.pickup_lat, o.pickup_lng, o.dropoff_lat, o.dropoff_lng, o.ready_at
+       FROM offers f JOIN orders o ON o.id = f.order_id
+      WHERE o.status = 'READY' AND (f.status = 'PENDING' OR (f.status = 'ACCEPTED' AND o.rider_id = f.rider_id))`,
+  );
+  if (!r.rowCount) return { attached, offered: 0 };
+
+  const legs = new Map<string, OpenLeg[]>();
+  for (const row of r.rows) {
+    const leg = { offerId: row.offer_id, batchId: row.batch_id, pickup: { lat: row.pickup_lat, lng: row.pickup_lng }, dropoff: { lat: row.dropoff_lat, lng: row.dropoff_lng }, readyAt: row.ready_at };
+    legs.set(row.rider_id, [...(legs.get(row.rider_id) ?? []), leg]);
+  }
+  const riderIds = [...legs.keys()];
+  const slots = await loadRiderSlots(riderIds);
+  const seen = await redis.zmscore('riders:lastseen', ...riderIds);
+  const cutoff = Date.now() - config.RIDER_OFFLINE_AFTER_SEC * 1000;
+  const online = new Set(riderIds.filter((_, i) => seen[i] !== null && Number(seen[i]) >= cutoff));
+
+  let offered = 0;
+  for (const order of orders) {
+    let best: { riderId: string; km: number } | null = null;
+    for (const [riderId, held] of legs) {
+      if (!online.has(riderId) || order.triedRiders.has(riderId)) continue;
+      if (held.length >= config.BATCH_MAX_SIZE || (slots.get(riderId)?.freeSlots ?? 0) <= 0) continue;
+      if (!held.every((leg) => canShareTrip(leg, order))) continue;
+      const km = haversineKm(held[0].pickup, order.pickup);
+      if (!best || km < best.km) best = { riderId, km };
+    }
+    if (!best) continue;
+
+    const held = legs.get(best.riderId)!;
+    const batchId = held[0].batchId ?? randomUUID();
+    if (!held[0].batchId) {
+      await pool.query('UPDATE offers SET batch_id = $1 WHERE id = ANY($2) AND batch_id IS NULL', [batchId, held.map((l) => l.offerId)]);
+      held.forEach((l) => (l.batchId = batchId));
+    }
+    // ON CONFLICT: the partial unique index allows one PENDING offer per order.
+    const ins = await pool.query<{ id: string }>(
+      `INSERT INTO offers (order_id, rider_id, batch_id, status, expires_at)
+       VALUES ($1, $2, $3, 'PENDING', now() + make_interval(secs => $4))
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [order.id, best.riderId, batchId, config.OFFER_TTL_SEC],
+    );
+    if (!ins.rowCount) continue;
+    offered++;
+    attached.add(order.id);
+    held.push({ offerId: ins.rows[0].id, batchId, pickup: order.pickup, dropoff: order.dropoff, readyAt: order.readyAt });
+    slots.get(best.riderId)!.freeSlots -= 1;
+    log.info({ rider_id: best.riderId, order_id: order.id, batch_id: batchId, batch_size: held.length, ttl_sec: config.OFFER_TTL_SEC }, 'order added to rider\'s open batch');
+  }
+  return { attached, offered };
+}
+
 /** Greedy pairing (FoodMatch-style): close pickups, ready close in time, drop-offs in a similar direction. */
 export function makeBatches(orders: ReadyOrder[]): Batch[] {
   const used = new Set<string>();
@@ -81,14 +164,10 @@ export function makeBatches(orders: ReadyOrder[]): Batch[] {
     if (used.has(first.id)) continue;
     used.add(first.id);
     const batch: ReadyOrder[] = [first];
-    const heading = bearingDeg(first.pickup, first.dropoff);
     for (const other of orders) {
       if (batch.length >= config.BATCH_MAX_SIZE) break;
       if (used.has(other.id)) continue;
-      const closePickup = haversineKm(first.pickup, other.pickup) <= config.BATCH_MAX_PICKUP_KM;
-      const closeInTime = Math.abs(first.readyAt.getTime() - other.readyAt.getTime()) <= config.BATCH_WINDOW_SEC * 1000;
-      const sameWay = angleBetweenDeg(heading, bearingDeg(other.pickup, other.dropoff)) <= config.BATCH_MAX_ANGLE_DEG;
-      if (closePickup && closeInTime && sameWay) {
+      if (canShareTrip(first, other)) {
         batch.push(other);
         used.add(other.id);
       }
