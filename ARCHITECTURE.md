@@ -156,9 +156,10 @@ Transitions are a table in code (from, to, allowed roles, guard). Each change is
 `UPDATE ... WHERE status = $from`, so two racing requests cannot both win.
 
 **Idempotent creation** follows Brandur Leach's *Implementing Stripe-like Idempotency Keys in Postgres*:
-an `idempotency_keys` row per `(customer_id, key)` stores a hash of the request body and the response.
-Same key + same body returns the stored response; same key + different body returns `409`. Keys expire after
-`IDEMPOTENCY_TTL_HOURS`.
+an `idempotency_keys` row per `(customer_id, key)` stores a hash of the request body and the created order's id.
+Same key + same body returns that order (re-read from `orders`); same key + different body returns `409`. Keys expire
+after `IDEMPOTENCY_TTL_HOURS`: a reused expired key is deleted in the same transaction and creates a new order, and a
+reaper deletes expired keys every `IDEMPOTENCY_REAP_MS` so the table stays small.
 
 ---
 
@@ -173,8 +174,12 @@ PUBLISH  order:<id>       {...}                   only when the rider carries or
 ```
 
 A sweeper every `OFFLINE_SWEEP_MS` removes riders whose last ping is older than `RIDER_OFFLINE_AFTER_SEC`.
+Latitudes are limited to ±85.05112878 on every input, because Redis GEO cannot index points closer to the poles
+(the GEOADD docs). If a rider search still fails for one batch, the matcher logs it and skips only that batch.
 
-**How writes scale:** a ping costs about three in-memory operations. 100 riders at one ping per 5 s is
+**How writes scale:** a ping by a free rider costs two Redis writes in one transaction. A rider carrying
+orders also costs one Redis read (their order set), one Postgres read (those orders), the ETA math and two
+PUBLISHes per order. 100 riders at one ping per 5 s is
 20 pings/s; 10,000 riders is about 2,000/s, well within one Redis node. The API is stateless, so it scales
 horizontally. Next steps beyond that: shard by H3 cell (Uber's grid system for dispatch and pricing) and
 persist sampled history asynchronously for analytics.
@@ -184,7 +189,9 @@ persist sampled history asynchronously for analytics.
 ## 6. Live tracking and ETA (M5)
 
 SSE at `GET /api/orders/:id/track`: an initial snapshot, then `status`, `location` and `eta` events from
-Redis pub/sub channel `order:<id>`, plus a heartbeat every `SSE_HEARTBEAT_MS`.
+Redis pub/sub channel `order:<id>`, plus a heartbeat every `SSE_HEARTBEAT_MS`. The stream subscribes **before**
+it reads the snapshot and holds events that arrive meanwhile, sending them right after the snapshot, so nothing
+published in between is lost.
 
 **ETA = physics estimate + learned correction**, after Uber's *DeepETA* (a routing engine estimate plus an ML
 model that predicts the residual) and Zomato's approach as reported (travel time + kitchen prep time + buffer):
@@ -206,11 +213,14 @@ The header format `t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>` is S
 so we verify it the way Stripe's SDKs do:
 
 1. Read the **raw** body (re-serialized JSON breaks signatures).
-2. Recompute the HMAC and compare with `crypto.timingSafeEqual`.
+2. Recompute the HMAC and compare it with `crypto.timingSafeEqual` against **each** `v1` entry; any match is
+   valid (Stripe sends several during secret rotation), whatever the entry order.
 3. Reject if `|now − t| > WEBHOOK_TOLERANCE_SEC` (Stripe's default is 300 s), which stops replays.
 4. Store the event `id` in a `payment_events` table with a unique key (inbox pattern): a duplicate is a
    `200` no-op.
-5. Mark the order paid. `PLACED → ACCEPTED` is refused until it is.
+5. Check the amount: it must be whole paise and equal the order total (compared in paise), and the order must
+   not be cancelled.
+6. Mark the order paid. `PLACED → ACCEPTED` is refused until it is.
 
 ---
 
