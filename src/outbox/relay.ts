@@ -17,7 +17,9 @@ export async function relayOnce(): Promise<number> {
     if (!rows.rowCount) return 0;
     const q = dispatchQueue();
     for (const row of rows.rows) {
-      await q.add('match', { topic: row.topic, ...row.payload }, { removeOnComplete: true, removeOnFail: 100 });
+      // Every match job runs a full tick that re-reads all dispatchable orders, so many READY changes need only one.
+      // BullMQ deduplication with keepLastIfActive keeps at most one running and one waiting match job.
+      await q.add('match', { topic: row.topic, ...row.payload }, { removeOnComplete: true, removeOnFail: 100, deduplication: { id: 'match', keepLastIfActive: true } });
     }
     await c.query('UPDATE outbox SET sent_at = now() WHERE id = ANY($1)', [rows.rows.map((r) => r.id)]);
     log.debug({ count: rows.rowCount, topics: [...new Set(rows.rows.map((r) => r.topic))] }, 'outbox rows relayed to dispatch queue');
